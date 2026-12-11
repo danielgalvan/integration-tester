@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="runner-token" content="__RUNNER_TOKEN__">
+  <title>Oracle Procedure Runner</title>
+  <style>
+    :root { color-scheme: light; --ink:#172b4d; --muted:#526581; --line:#d7dfeb; --blue:#165dba; --blue-soft:#e9f1fc; --red:#8c241d; --red-bg:#fff1ef; --green:#126b46; --green-bg:#e9f8f0; --paper:#f5f7fb; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.45 "Segoe UI", Arial, sans-serif; }
+    main { max-width:1100px; margin:32px auto 64px; padding:0 22px; }
+    header { margin-bottom:22px; }
+    h1 { margin:0 0 6px; font-size:28px; letter-spacing:-.02em; }
+    h2 { font-size:18px; margin:0 0 16px; }
+    p { margin:6px 0; }
+    .subtle { color:var(--muted); }
+    .card { background:white; border:1px solid var(--line); border-radius:12px; padding:20px; margin:14px 0; box-shadow:0 2px 8px #1d35570a; }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+    .field { display:flex; flex-direction:column; gap:6px; }
+    label { font-weight:600; }
+    input, select, textarea, button { font:inherit; }
+    input[type=text], select, textarea { border:1px solid #aebbd0; border-radius:7px; padding:9px 10px; color:var(--ink); background:white; width:100%; }
+    textarea { font-family:Consolas, "Cascadia Code", monospace; min-height:168px; resize:vertical; tab-size:2; }
+    input:focus, select:focus, textarea:focus, button:focus-visible { outline:3px solid #75a7ed66; border-color:var(--blue); }
+    button { border:0; border-radius:7px; background:var(--blue); color:white; padding:9px 15px; font-weight:650; cursor:pointer; }
+    button.secondary { background:#e9eef6; color:var(--ink); border:1px solid var(--line); }
+    button.danger { background:#9b3027; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; }
+    .badge { display:inline-flex; align-items:center; border-radius:999px; background:var(--blue-soft); color:#164b91; padding:4px 10px; font-size:13px; font-weight:650; }
+    .status { min-height:24px; margin-top:8px; color:var(--muted); }
+    .status.error { color:var(--red); }
+    .status.success { color:var(--green); }
+    .warning { border:1px solid #e7b3ad; background:var(--red-bg); color:#642019; border-radius:8px; padding:12px 14px; margin:14px 0; }
+    .env-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+    .env-item { background:#f7f9fc; border:1px solid #e5eaf2; border-radius:7px; padding:9px; min-width:0; }
+    .env-item strong { display:block; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+    .env-item span { display:block; overflow-wrap:anywhere; margin-top:3px; }
+    .arg { border-top:1px solid #e8edf4; padding:15px 0; }
+    .arg:first-child { border-top:0; padding-top:0; }
+    .arg-meta { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+    .arg-name { font-weight:700; }
+    .arg-type { color:var(--muted); font-family:Consolas,monospace; }
+    .file-row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+    input[type=file] { max-width:100%; }
+    .rollback { display:flex; align-items:flex-start; gap:9px; margin:14px 0; }
+    .rollback input { margin-top:4px; }
+    .signature { font-family:Consolas,monospace; font-size:13px; overflow-wrap:anywhere; }
+    .result-box { background:#101c2b; color:#edf4ff; border-radius:8px; padding:14px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.5 Consolas,monospace; min-height:44px; }
+    .hidden { display:none !important; }
+    .table-wrap { overflow:auto; }
+    table { border-collapse:collapse; width:100%; font-size:13px; }
+    th, td { border-bottom:1px solid var(--line); padding:8px; text-align:left; white-space:nowrap; }
+    th { color:var(--muted); }
+    @media (max-width:720px) { main { margin-top:18px; } .grid,.env-grid { grid-template-columns:1fr; } .card { padding:16px; } h1 { font-size:24px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="badge">Somente loopback · Oracle JDBC</span>
+    <h1>Executor de procedures</h1>
+    <p class="subtle">Teste a conexão, carregue a assinatura pelo catálogo Oracle e execute com parâmetros vinculados.</p>
+  </header>
+
+  <section class="card" aria-labelledby="connection-title">
+    <h2 id="connection-title">1. Conexão</h2>
+    <div class="grid">
+      <div class="field">
+        <label for="connection">Ambiente</label>
+        <select id="connection"></select>
+      </div>
+      <div class="field">
+        <label>Estado</label>
+        <div id="connection-status" class="status">Selecione uma conexão e teste o acesso.</div>
+      </div>
+    </div>
+    <div class="actions"><button id="test-button" type="button">Testar conexão</button></div>
+    <div id="environment" class="env-grid hidden" aria-live="polite"></div>
+  </section>
+
+  <section class="card" aria-labelledby="routine-title">
+    <h2 id="routine-title">2. Procedure</h2>
+    <div class="grid">
+      <div class="field">
+        <label for="procedure">Nome da rotina</label>
+        <input id="procedure" type="text" autocomplete="off" spellcheck="false" value="TCEL_GERCON_CONSULTA_SOLICITACOES" placeholder="PACKAGE.PROCEDURE ou OWNER.PACKAGE.PROCEDURE">
+      </div>
+      <div class="field">
+        <label for="signature-select">Assinatura / overload</label>
+        <select id="signature-select" disabled><option value="">Carregue os parâmetros</option></select>
+      </div>
+    </div>
+    <div class="actions"><button id="load-button" type="button" disabled>Carregar parâmetros</button></div>
+    <div id="signature-list" class="status" aria-live="polite"></div>
+    <div id="args-container"></div>
+    <div id="unsupported-message" class="status error hidden"></div>
+  </section>
+
+  <section id="execution-card" class="card hidden" aria-labelledby="execution-title">
+    <h2 id="execution-title">3. Revisar e executar</h2>
+    <div class="env-grid">
+      <div class="env-item"><strong>Conexão</strong><span id="review-connection">—</span></div>
+      <div class="env-item"><strong>Banco / serviço</strong><span id="review-database">—</span></div>
+      <div class="env-item"><strong>Usuário / schema</strong><span id="review-user">—</span></div>
+      <div class="env-item"><strong>Rotina</strong><span id="review-routine" class="signature">—</span></div>
+    </div>
+    <div class="warning"><strong>Atenção:</strong> uma procedure pode executar <code>COMMIT</code> interno. Marcar rollback no runner só desfaz alterações ainda não confirmadas pela procedure; um commit interno não pode ser desfeito por este runner.</div>
+    <label class="rollback"><input id="rollback" type="checkbox" checked><span>Solicitar rollback da transação externa ao terminar</span></label>
+    <div class="actions"><button id="execute-button" class="danger" type="button" disabled>Executar procedure</button></div>
+    <div id="execution-status" class="status" aria-live="polite"></div>
+    <div id="execution-details" class="hidden">
+      <p><strong>Status:</strong> <span id="execution-result-status"></span> &nbsp; <strong>Tempo:</strong> <span id="execution-time"></span></p>
+      <div id="oracle-error-wrap" class="hidden"><strong>Erro Oracle</strong><pre id="oracle-error" class="result-box"></pre></div>
+      <div id="out-clob-wrap" class="hidden"><strong>Conteúdo OUT CLOB</strong><pre id="out-clob" class="result-box"></pre></div>
+      <div id="no-out-wrap" class="hidden subtle">A rotina não possui parâmetro OUT CLOB.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const token = document.querySelector('meta[name="runner-token"]').content;
+  const $ = (id) => document.getElementById(id);
+  let testedEnvironment = null;
+  let loaded = null;
+  let selectedSignature = null;
+  let reloadAfterConnectionTest = false;
+  let procedureReloadTimer = null;
+
+  async function api(path, fields = null) {
+    const options = { headers: { 'X-Runner-Token': token } };
+    if (fields) {
+      options.method = 'POST';
+      options.headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+      options.body = new URLSearchParams(fields).toString();
+    }
+    const response = await fetch(path, options);
+    const payload = await response.json();
+    if (!response.ok) {
+      const detail = payload.oracleError || payload.error || `HTTP ${response.status}`;
+      const error = new Error(detail);
+      error.payload = payload;
+      throw error;
+    }
+    return payload;
+  }
+
+  function setStatus(id, text, kind = '') {
+    const element = $(id);
+    element.textContent = text;
+    element.className = `status ${kind}`.trim();
+  }
+
+  function clearSignature(message = 'Teste a conexão e carregue novamente os parâmetros.') {
+    loaded = null;
+    selectedSignature = null;
+    $('signature-select').replaceChildren(new Option('Carregue os parâmetros', ''));
+    $('signature-select').disabled = true;
+    $('args-container').replaceChildren();
+    $('signature-list').textContent = message;
+    $('unsupported-message').classList.add('hidden');
+    $('execution-card').classList.add('hidden');
+    $('execute-button').disabled = true;
+    $('execution-details').classList.add('hidden');
+  }
+
+  async function loadConnections() {
+    const response = await api('/api/connections');
+    const select = $('connection');
+    select.replaceChildren();
+    for (const item of response.connections) {
+      const option = new Option(item.configured ? item.name : `${item.name} (não configurada)`, item.name);
+      option.disabled = !item.configured;
+      select.append(option);
+    }
+    if (![...select.options].some((option) => !option.disabled)) {
+      setStatus('connection-status', 'Nenhuma conexão local está configurada.', 'error');
+      $('test-button').disabled = true;
+      return;
+    }
+    select.value = [...select.options].find((option) => !option.disabled).value;
+    $('load-button').disabled = true;
+  }
+
+  async function testConnection() {
+    clearSignature('Conexão alterada; teste e carregue novamente os parâmetros.');
+    testedEnvironment = null;
+    $('environment').classList.add('hidden');
+    $('test-button').disabled = true;
+    setStatus('connection-status', 'Testando conexão…');
+    try {
+      const result = await api('/api/test', { connection: $('connection').value });
+      testedEnvironment = result;
+      const items = [
+        ['Conexão', result.connection], ['Perfil', result.configProfile], ['Banco', result.database], ['Serviço', result.service], ['Usuário', result.sessionUser], ['Schema atual', result.schema], ['Tempo', `${result.elapsedMs} ms`]
+      ];
+      const grid = $('environment');
+      grid.replaceChildren();
+      for (const [label, value] of items) {
+        const cell = document.createElement('div'); cell.className = 'env-item';
+        const heading = document.createElement('strong'); heading.textContent = label;
+        const data = document.createElement('span'); data.textContent = value ?? '—';
+        cell.append(heading, data); grid.append(cell);
+      }
+      grid.classList.remove('hidden');
+      setStatus('connection-status', 'Conexão validada para consultas e metadados.', 'success');
+      $('load-button').disabled = false;
+      if (reloadAfterConnectionTest && $('procedure').value.trim()) {
+        reloadAfterConnectionTest = false;
+        await loadParameters();
+      }
+    } catch (error) {
+      setStatus('connection-status', error.message, 'error');
+      $('load-button').disabled = true;
+    } finally {
+      $('test-button').disabled = false;
+    }
+  }
+
+  async function loadParameters() {
+    if (procedureReloadTimer) { clearTimeout(procedureReloadTimer); procedureReloadTimer = null; }
+    clearSignature('Consultando ALL_ARGUMENTS…');
+    if (!testedEnvironment || testedEnvironment.connection !== $('connection').value) {
+      setStatus('signature-list', 'Teste a conexão selecionada antes de carregar parâmetros.', 'error');
+      return;
+    }
+    $('load-button').disabled = true;
+    try {
+      loaded = await api('/api/parameters', { connection: $('connection').value, procedure: $('procedure').value.trim() });
+      const signatures = loaded.signatures;
+      const selector = $('signature-select');
+      selector.replaceChildren();
+      for (const signature of signatures) {
+        const option = new Option(signature.signature, signature.id);
+        selector.append(option);
+      }
+      selector.disabled = signatures.length < 2;
+      $('signature-list').textContent = signatures.length > 1
+        ? `${signatures.length} assinaturas encontradas. Selecione o overload desejado.`
+        : `Assinatura carregada: ${signatures[0].signature}`;
+      selector.value = signatures[0].id;
+      renderSignature();
+    } catch (error) {
+      loaded = null;
+      setStatus('signature-list', error.message, 'error');
+    } finally {
+      $('load-button').disabled = false;
+    }
+  }
+
+  function renderSignature() {
+    if (!loaded) return;
+    selectedSignature = loaded.signatures.find((item) => item.id === $('signature-select').value) || null;
+    const container = $('args-container');
+    container.replaceChildren();
+    $('unsupported-message').classList.add('hidden');
+    if (!selectedSignature) return;
+
+    const tableWrap = document.createElement('div'); tableWrap.className = 'table-wrap';
+    const table = document.createElement('table');
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Ordem', 'Nome', 'Direção', 'Tipo', 'Tamanho (bytes)', 'Precisão / escala', 'Default']) {
+      const th = document.createElement('th'); th.textContent = label; headRow.append(th);
+    }
+    head.append(headRow); table.append(head);
+    const body = document.createElement('tbody');
+    for (const arg of selectedSignature.arguments) {
+      const row = document.createElement('tr');
+      const values = [arg.position, arg.name, arg.direction, arg.dataType, arg.dataLength || '—', arg.precision == null ? '—' : `${arg.precision} / ${arg.scale ?? 0}`, arg.defaulted ? 'Sim' : 'Não'];
+      for (const value of values) { const cell = document.createElement('td'); cell.textContent = value ?? '—'; row.append(cell); }
+      body.append(row);
+    }
+    table.append(body); tableWrap.append(table); container.append(tableWrap);
+
+    const form = document.createElement('div'); form.className = 'card'; form.style.margin = '14px 0 0';
+    const title = document.createElement('h2'); title.textContent = 'Parâmetros'; form.append(title);
+    let supported = selectedSignature.supported;
+    for (const arg of selectedSignature.arguments) {
+      const section = document.createElement('div'); section.className = 'arg';
+      const meta = document.createElement('div'); meta.className = 'arg-meta';
+      const name = document.createElement('span'); name.className = 'arg-name'; name.textContent = `${arg.position}. ${arg.name}`;
+      const type = document.createElement('span'); type.className = 'arg-type'; type.textContent = `${arg.direction} ${arg.dataType}`;
+      meta.append(name, type); section.append(meta);
+      if (arg.direction === 'IN' && arg.dataType === 'CLOB') {
+        const label = document.createElement('label'); label.textContent = 'JSON enviado como texto CLOB';
+        const fileRow = document.createElement('div'); fileRow.className = 'file-row';
+        const file = document.createElement('input'); file.type = 'file'; file.accept = '.json,application/json'; file.setAttribute('aria-label', `Carregar arquivo JSON para ${arg.name}`);
+        const fileHint = document.createElement('span'); fileHint.className = 'subtle'; fileHint.textContent = 'Carregar arquivo .json';
+        fileRow.append(file, fileHint);
+        const textarea = document.createElement('textarea'); textarea.dataset.position = String(arg.position); textarea.dataset.kind = 'clob'; textarea.spellcheck = false; textarea.placeholder = '{\n  "exemplo": true\n}';
+        file.addEventListener('change', async () => { if (file.files?.[0]) textarea.value = await file.files[0].text(); });
+        section.append(label, fileRow, textarea);
+      } else if (arg.direction === 'IN' && arg.dataType === 'VARCHAR2') {
+        const label = document.createElement('label'); label.textContent = 'Texto';
+        const input = document.createElement('input'); input.type = 'text'; input.dataset.position = String(arg.position); input.dataset.kind = 'varchar'; input.autocomplete = 'off';
+        section.append(label, input);
+      } else if (arg.direction === 'OUT' && arg.dataType === 'CLOB') {
+        const hint = document.createElement('div'); hint.className = 'subtle'; hint.textContent = 'O conteúdo será exibido no resultado após a execução.'; section.append(hint);
+      } else {
+        const hint = document.createElement('div'); hint.className = 'status error'; hint.textContent = `Tipo não suportado nesta versão: ${arg.direction} ${arg.dataType}.`;
+        section.append(hint); supported = false;
+      }
+      form.append(section);
+    }
+    if (selectedSignature.arguments.length === 0) {
+      const empty = document.createElement('p'); empty.className = 'subtle'; empty.textContent = 'A assinatura não possui parâmetros.'; form.append(empty);
+    }
+    container.append(form);
+
+    if (!supported) {
+      const message = selectedSignature.unsupportedReason || 'Esta assinatura contém tipos fora do suporte inicial.';
+      $('unsupported-message').textContent = message;
+      $('unsupported-message').classList.remove('hidden');
+    }
+    const environmentMatches = testedEnvironment && testedEnvironment.connection === $('connection').value;
+    $('execute-button').disabled = !supported || !environmentMatches;
+    $('review-connection').textContent = testedEnvironment?.connection || '—';
+    $('review-database').textContent = testedEnvironment ? `${testedEnvironment.database} / ${testedEnvironment.service}` : '—';
+    $('review-user').textContent = testedEnvironment ? `${testedEnvironment.sessionUser} / ${testedEnvironment.schema}` : '—';
+    $('review-routine').textContent = selectedSignature.signature;
+    $('execution-card').classList.remove('hidden');
+  }
+
+  async function executeProcedure() {
+    if (!loaded || !selectedSignature || !testedEnvironment) return;
+    const fields = {
+      connection: $('connection').value,
+      procedure: $('procedure').value.trim(),
+      signatureId: selectedSignature.id,
+      rollback: String($('rollback').checked)
+    };
+    for (const arg of selectedSignature.arguments) {
+      if (arg.direction === 'IN' && arg.dataType === 'CLOB') {
+        const textarea = $('args-container').querySelector(`textarea[data-position="${arg.position}"]`);
+        const rawText = textarea?.value ?? '';
+        let parsed;
+        try { parsed = JSON.parse(rawText); }
+        catch { setStatus('execution-status', `${arg.name} precisa conter JSON válido.`, 'error'); return; }
+        if (parsed === null || typeof parsed !== 'object') {
+          setStatus('execution-status', `${arg.name} precisa ser um objeto ou array JSON.`, 'error'); return;
+        }
+        fields[`arg_${arg.position}`] = rawText;
+      } else if (arg.direction === 'IN' && arg.dataType === 'VARCHAR2') {
+        const input = $('args-container').querySelector(`input[data-position="${arg.position}"]`);
+        fields[`arg_${arg.position}`] = input?.value ?? '';
+      }
+    }
+
+    $('execute-button').disabled = true;
+    $('execution-details').classList.add('hidden');
+    setStatus('execution-status', 'Executando…');
+    try {
+      const result = await api('/api/execute', fields);
+      $('execution-result-status').textContent = result.status;
+      $('execution-time').textContent = `${result.elapsedMs} ms`;
+      $('execution-details').classList.remove('hidden');
+      $('oracle-error-wrap').classList.add('hidden');
+      $('out-clob-wrap').classList.add('hidden');
+      $('no-out-wrap').classList.add('hidden');
+      if (result.outClobs?.length) {
+        $('out-clob').textContent = result.outClobs.join('\n\n');
+        $('out-clob-wrap').classList.remove('hidden');
+      } else {
+        $('no-out-wrap').classList.remove('hidden');
+      }
+      setStatus('execution-status', 'Execução concluída.', 'success');
+    } catch (error) {
+      $('execution-result-status').textContent = error.payload?.status || 'ERROR';
+      $('execution-time').textContent = error.payload?.elapsedMs == null ? '—' : `${error.payload.elapsedMs} ms`;
+      const oracleCode = error.payload?.oracleCode ? `ORA-${error.payload.oracleCode}: ` : '';
+      $('oracle-error').textContent = `${oracleCode}${error.payload?.oracleError || error.message}`;
+      $('oracle-error-wrap').classList.remove('hidden');
+      $('out-clob-wrap').classList.add('hidden');
+      $('no-out-wrap').classList.add('hidden');
+      $('execution-details').classList.remove('hidden');
+      setStatus('execution-status', 'A execução falhou.', 'error');
+    } finally {
+      $('execute-button').disabled = !selectedSignature?.supported;
+    }
+  }
+
+  $('test-button').addEventListener('click', testConnection);
+  $('load-button').addEventListener('click', loadParameters);
+  $('signature-select').addEventListener('change', renderSignature);
+  $('execute-button').addEventListener('click', executeProcedure);
+  $('connection').addEventListener('change', () => {
+    reloadAfterConnectionTest = Boolean(loaded);
+    testedEnvironment = null; $('environment').classList.add('hidden'); $('load-button').disabled = true;
+    setStatus('connection-status', 'Conexão alterada; teste antes de carregar parâmetros.');
+    clearSignature('Conexão alterada; teste e carregue novamente os parâmetros.');
+  });
+  $('procedure').addEventListener('input', () => {
+    const shouldReload = Boolean(loaded) && testedEnvironment?.connection === $('connection').value;
+    clearSignature('Procedure alterada; relendo a assinatura de ALL_ARGUMENTS…');
+    if (procedureReloadTimer) clearTimeout(procedureReloadTimer);
+    if (shouldReload) procedureReloadTimer = setTimeout(() => loadParameters(), 500);
+  });
+  loadConnections().catch((error) => setStatus('connection-status', error.message, 'error'));
+})();
+</script>
+</body>
+</html>
