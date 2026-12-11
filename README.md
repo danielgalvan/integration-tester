@@ -12,7 +12,7 @@ Inicie o servidor local em PowerShell:
 
 Abra `http://127.0.0.1:8765/`. O servidor escuta somente em loopback. Teste a conexão antes de carregar a assinatura; o runner consulta `ALL_ARGUMENTS` pela conexão selecionada e exige recarregar os parâmetros quando a conexão ou a procedure mudar.
 
-O suporte inicial aceita `IN CLOB` com JSON objeto/array, `IN VARCHAR2` e `OUT CLOB`. O texto JSON é validado, mas enviado sem parse/serialize por bind CLOB. A tela avisa que um `COMMIT` interno da procedure não pode ser desfeito pelo rollback externo.
+O suporte inicial aceita `IN CLOB` com JSON objeto/array, `IN VARCHAR2`, `IN NUMBER` e `OUT CLOB`. O texto JSON é validado, mas enviado sem parse/serialize por bind CLOB. Parâmetros `IN NUMBER` aceitam inteiros e decimais com sinal opcional e ponto decimal; o valor segue como texto pelo navegador e é convertido para `BigDecimal` no Java antes do bind JDBC. A tela avisa que um `COMMIT` interno da procedure não pode ser desfeito pelo rollback externo. O rollback fica selecionado por padrão; desmarcá-lo exige confirmação explícita na tela e no backend.
 
 O runner não chama procedures automaticamente. Teste a conexão na tela antes de carregar parâmetros ou executar. Não use a procedure de referência como primeiro teste sem comprovar que a chamada é autorizada e sem DML.
 
@@ -40,7 +40,7 @@ O resultado sai em CSV no terminal. O limite padrão é 500 linhas; o máximo pe
 
 ## Dependências locais
 
-- JDK 11 ou superior.
+- JDK 16 ou superior; recomenda-se JDK 21.
 - Oracle JDBC `ojdbc11.jar`. O script usa `C:\oracle\instantclient_23_26\ojdbc11.jar` por padrão; defina `ORACLE_JDBC_JAR` para apontar a outro arquivo.
 - Credenciais lidas dos arquivos de ambiente locais; `.env.ops.local` está excluído do Git.
 

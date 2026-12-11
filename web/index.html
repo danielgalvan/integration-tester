@@ -297,6 +297,10 @@
         const label = document.createElement('label'); label.textContent = 'Texto';
         const input = document.createElement('input'); input.type = 'text'; input.dataset.position = String(arg.position); input.dataset.kind = 'varchar'; input.autocomplete = 'off';
         section.append(label, input);
+      } else if (arg.direction === 'IN' && arg.dataType === 'NUMBER') {
+        const label = document.createElement('label'); label.textContent = 'Número (use ponto para decimais)';
+        const input = document.createElement('input'); input.type = 'text'; input.setAttribute('inputmode', 'decimal'); input.dataset.position = String(arg.position); input.dataset.kind = 'number'; input.autocomplete = 'off'; input.placeholder = '-123.45';
+        section.append(label, input);
       } else if (arg.direction === 'OUT' && arg.dataType === 'CLOB') {
         const hint = document.createElement('div'); hint.className = 'subtle'; hint.textContent = 'O conteúdo será exibido no resultado após a execução.'; section.append(hint);
       } else {
@@ -326,11 +330,12 @@
 
   async function executeProcedure() {
     if (!loaded || !selectedSignature || !testedEnvironment) return;
+    const rollbackSelected = $('rollback').checked;
     const fields = {
       connection: $('connection').value,
       procedure: $('procedure').value.trim(),
       signatureId: selectedSignature.id,
-      rollback: String($('rollback').checked)
+      rollback: String(rollbackSelected)
     };
     for (const arg of selectedSignature.arguments) {
       if (arg.direction === 'IN' && arg.dataType === 'CLOB') {
@@ -346,7 +351,19 @@
       } else if (arg.direction === 'IN' && arg.dataType === 'VARCHAR2') {
         const input = $('args-container').querySelector(`input[data-position="${arg.position}"]`);
         fields[`arg_${arg.position}`] = input?.value ?? '';
+      } else if (arg.direction === 'IN' && arg.dataType === 'NUMBER') {
+        const input = $('args-container').querySelector(`input[data-position="${arg.position}"]`);
+        fields[`arg_${arg.position}`] = input?.value ?? '';
       }
+    }
+
+    if (!rollbackSelected) {
+      const confirmed = window.confirm('O rollback externo está desmarcado. A procedure pode alterar dados ou executar COMMIT interno, que não poderá ser desfeito pelo runner. Confirma a execução sem rollback?');
+      if (!confirmed) {
+        setStatus('execution-status', 'Execução cancelada; nenhuma chamada foi enviada.', 'error');
+        return;
+      }
+      fields.commitConfirmed = 'true';
     }
 
     $('execute-button').disabled = true;

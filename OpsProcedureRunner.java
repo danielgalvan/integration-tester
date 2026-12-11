@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Reader;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,7 @@ public final class OpsProcedureRunner {
     private static final int MAX_REQUEST_BYTES = 12 * 1024 * 1024;
     private static final int TEST_TTL_SECONDS = 600;
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_$#]{0,127}");
+    private static final Pattern DECIMAL_NUMBER = Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)");
 
     private final HttpServer server;
     private final Map<String, Profile> profiles;
@@ -200,10 +202,11 @@ public final class OpsProcedureRunner {
     private void handleExecute(HttpExchange exchange) throws IOException, SQLException {
         Map<String, String> form = readForm(exchange);
         String connectionName = required(form, "connection");
-        requireRecentTest(connectionName);
         ProcedureRef ref = ProcedureRef.parse(required(form, "procedure"));
         String signatureId = required(form, "signatureId");
-        boolean rollbackAfter = Boolean.parseBoolean(form.getOrDefault("rollback", "true"));
+        boolean rollbackAfter = parseRollback(form);
+        validateCommitConfirmation(form, rollbackAfter);
+        requireRecentTest(connectionName);
         Profile profile = requireProfile(connectionName);
         long started = System.nanoTime();
         List<String> outputClobs = new ArrayList<>();
@@ -216,6 +219,7 @@ public final class OpsProcedureRunner {
             Signature signature = signatures.stream().filter(item -> item.id.equals(signatureId)).findFirst()
                     .orElseThrow(() -> new BadRequest("Signature is stale. Reload parameters before execution."));
             if (!signature.supported) throw new BadRequest(signature.unsupportedReason);
+            validateNumberArguments(signature, form);
 
             String block = callBlock(signature);
             try (CallableStatement call = connection.prepareCall(block)) {
@@ -262,8 +266,8 @@ public final class OpsProcedureRunner {
         }
     }
 
-    private void bindArguments(CallableStatement call, Signature signature, Map<String, String> form,
-                               List<Clob> temporaryClobs) throws SQLException {
+    private static void bindArguments(CallableStatement call, Signature signature, Map<String, String> form,
+                                      List<Clob> temporaryClobs) throws SQLException {
         for (int i = 0; i < signature.arguments.size(); i++) {
             Argument argument = signature.arguments.get(i);
             int bind = i + 1;
@@ -281,10 +285,51 @@ public final class OpsProcedureRunner {
             } else if ("IN".equals(argument.direction) && "VARCHAR2".equals(argument.dataType)) {
                 String value = required(form, "arg_" + argument.position);
                 call.setString(bind, value);
+            } else if ("IN".equals(argument.direction) && "NUMBER".equals(argument.dataType)) {
+                String value = required(form, "arg_" + argument.position);
+                String parameterName = argument.name.isBlank() ? "ARG_" + argument.position : argument.name;
+                call.setBigDecimal(bind, parseNumberArgument(parameterName, value));
             } else {
                 throw new BadRequest("Unsupported argument " + argument.name + " (" + argument.direction
-                        + " " + argument.dataType + "). Supported types: IN CLOB, IN VARCHAR2, OUT CLOB.");
+                        + " " + argument.dataType + "). Supported types: IN CLOB, IN VARCHAR2, IN NUMBER, OUT CLOB.");
             }
+        }
+    }
+
+    static BigDecimal parseNumberArgument(String parameterName, String rawValue) {
+        String value = rawValue == null ? "" : rawValue.strip();
+        if (!DECIMAL_NUMBER.matcher(value).matches()) {
+            throw new BadRequest("Invalid number for parameter " + parameterName
+                    + ". Use an optional sign and a point as the decimal separator.");
+        }
+        try {
+            return new BigDecimal(value);
+        } catch (NumberFormatException error) {
+            throw new BadRequest("Invalid number for parameter " + parameterName
+                    + ". Use an optional sign and a point as the decimal separator.");
+        }
+    }
+
+    private static void validateNumberArguments(Signature signature, Map<String, String> form) {
+        for (Argument argument : signature.arguments) {
+            if ("IN".equals(argument.direction) && "NUMBER".equals(argument.dataType)) {
+                String parameterName = argument.name.isBlank() ? "ARG_" + argument.position : argument.name;
+                parseNumberArgument(parameterName, required(form, "arg_" + argument.position));
+            }
+        }
+    }
+
+    static boolean parseRollback(Map<String, String> form) {
+        if (!form.containsKey("rollback")) return true;
+        String value = form.get("rollback");
+        if ("true".equals(value)) return true;
+        if ("false".equals(value)) return false;
+        throw new BadRequest("Field 'rollback' must be exactly 'true' or 'false'.");
+    }
+
+    static void validateCommitConfirmation(Map<String, String> form, boolean rollbackAfter) {
+        if (!rollbackAfter && !"true".equals(form.get("commitConfirmed"))) {
+            throw new BadRequest("Explicit confirmation is required when rollback is disabled.");
         }
     }
 
@@ -578,7 +623,8 @@ public final class OpsProcedureRunner {
         }
 
         boolean supported() {
-            return ("IN".equals(direction) && ("CLOB".equals(dataType) || "VARCHAR2".equals(dataType)))
+            return ("IN".equals(direction) && ("CLOB".equals(dataType) || "VARCHAR2".equals(dataType)
+                    || "NUMBER".equals(dataType)))
                     || ("OUT".equals(direction) && "CLOB".equals(dataType));
         }
     }
@@ -630,7 +676,7 @@ public final class OpsProcedureRunner {
             for (Argument argument : arguments) {
                 if (!argument.supported()) {
                     unsupported = "Unsupported argument " + argument.name + " (" + argument.direction + " "
-                            + argument.dataType + "). Supported types: IN CLOB, IN VARCHAR2, OUT CLOB.";
+                            + argument.dataType + "). Supported types: IN CLOB, IN VARCHAR2, IN NUMBER, OUT CLOB.";
                     break;
                 }
             }
