@@ -8,13 +8,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-. (Join-Path $projectRoot 'oracle-settings.ps1')
+. (Join-Path $projectRoot 'scripts/oracle-settings.ps1')
 
 if (-not (Test-Path -LiteralPath $jdbcJar -PathType Leaf)) {
     throw "Oracle JDBC jar not found. Set ORACLE_JDBC_JAR to an ojdbc11.jar path."
 }
 
-$sourceFile = Join-Path $projectRoot 'OracleQuery.java'
 $buildDirectory = Join-Path $projectRoot 'build'
 New-Item -ItemType Directory -Path $buildDirectory -Force | Out-Null
 
@@ -39,7 +38,8 @@ else {
 
 Push-Location $projectRoot
 try {
-    & javac -encoding UTF-8 -cp $jdbcJar -d $buildDirectory $sourceFile (Join-Path $projectRoot 'OracleJdbc.java') (Join-Path $projectRoot 'OracleConfig.java')
+    $sources = 'OracleQuery.java', 'OracleJdbc.java', 'OracleConfig.java' | ForEach-Object { Join-Path $sourceDirectory $_ }
+    & javac -encoding UTF-8 -cp $jdbcJar -d $buildDirectory @sources
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }

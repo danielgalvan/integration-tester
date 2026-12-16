@@ -8,6 +8,9 @@ import java.io.OutputStream;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
+import java.net.BindException;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,24 +62,58 @@ public final class ProcedureRunner {
 
     public static void main(String[] args) throws Exception {
         int port = 8765;
+        boolean browser = false;
         Path config = OracleConfig.path();
         Path web = Path.of("web");
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
+                case "--browser" -> browser = true;
                 case "--port" -> port = Integer.parseInt(args[++i]);
                 case "--config" -> config = Path.of(args[++i]);
                 case "--web" -> web = Path.of(args[++i]);
                 case "--help", "-h" -> {
-                    System.out.println("Usage: ProcedureRunner [--port 8765] [--config .env.local] [--web web]");
+                    System.out.println("Usage: ProcedureRunner [--port 8765] [--config .env.local] [--web web] [--browser]");
                     return;
                 }
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
 
-        ProcedureRunner runner = new ProcedureRunner(port, config, web);
-        runner.server.start();
-        System.out.println("Runner listening at http://127.0.0.1:" + port + "/ (local only)");
+        URI home = URI.create("http://127.0.0.1:" + port + "/");
+        try {
+            ProcedureRunner runner = new ProcedureRunner(port, config, web);
+            runner.server.start();
+            System.out.println("Integration Tester: " + home + " - Mantenha esta janela aberta.");
+        } catch (BindException busy) {
+            if (!isRunning(home)) {
+                System.err.println("Porta " + port + " ocupada. Nao foi possivel identificar o Integration Tester.");
+                System.exit(1);
+            }
+            System.out.println("Integration Tester ja iniciado: " + home);
+        }
+        if (browser) {
+            try {
+                java.awt.Desktop.getDesktop().browse(home);
+            } catch (IOException | UnsupportedOperationException | SecurityException error) {
+                System.out.println("Abra no navegador: " + home);
+            }
+        }
+    }
+
+    private static boolean isRunning(URI home) {
+        try {
+            HttpURLConnection http = (HttpURLConnection) home.toURL().openConnection(java.net.Proxy.NO_PROXY);
+            try {
+                http.setInstanceFollowRedirects(false);
+                http.setConnectTimeout(1500);
+                http.setReadTimeout(2000);
+                return http.getResponseCode() == 200 && "1".equals(http.getHeaderField("X-Integration-Tester"));
+            } finally {
+                http.disconnect();
+            }
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -84,8 +121,15 @@ public final class ProcedureRunner {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         String path = exchange.getRequestURI().getPath();
         try {
-            if ("/".equals(path) || "/index.html".equals(path)) {
-                serveIndex(exchange);
+            String page = switch (path) {
+                case "/", "/index.html" -> "menu.html";
+                case "/procedures" -> "index.html";
+                case "/simulador" -> "simulador.html";
+                default -> null;
+            };
+            if (page != null) {
+                exchange.getResponseHeaders().set("X-Integration-Tester", "1");
+                servePage(exchange, page);
                 return;
             }
             if (!path.startsWith("/api/")) {
@@ -100,6 +144,9 @@ public final class ProcedureRunner {
                 handleConnections(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/test".equals(path)) {
                 handleTest(exchange);
+            } else if ("POST".equals(exchange.getRequestMethod()) &&
+                    ("/api/view/columns".equals(path) || "/api/view/query".equals(path))) {
+                handleView(exchange, path.endsWith("/query"));
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/parameters".equals(path)) {
                 handleParameters(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/execute".equals(path)) {
@@ -118,13 +165,34 @@ public final class ProcedureRunner {
         }
     }
 
-    private void serveIndex(HttpExchange exchange) throws IOException {
+    private void handleView(HttpExchange exchange, boolean query) throws IOException, SQLException {
+        var form = readForm(exchange);
+        String name = required(form, "connection");
+        requireRecentTest(name);
+        long started = System.nanoTime();
+        Map<String, Object> result;
+        try (Connection db = open(requireProfile(name))) {
+            db.setAutoCommit(false);
+            try {
+                setReadOnly(db);
+                result = ViewQuery.run(db, required(form, "view"), form, query);
+            } catch (IllegalArgumentException error) {
+                throw new BadRequest(error.getMessage());
+            } finally {
+                db.rollback();
+            }
+        }
+        result.put("elapsedMs", elapsedMs(started));
+        sendJson(exchange, 200, result);
+    }
+
+    private void servePage(HttpExchange exchange, String file) throws IOException {
         if (!"GET".equals(exchange.getRequestMethod())) {
             sendJson(exchange, 405, Map.of("error", "Method not allowed"));
             return;
         }
         Path root = webRoot.toAbsolutePath().normalize();
-        Path index = root.resolve("index.html").normalize();
+        Path index = root.resolve(file).normalize();
         if (!index.startsWith(root)) {
             sendJson(exchange, 404, Map.of("error", "Not found"));
             return;

@@ -1,11 +1,12 @@
 param(
     [ValidateRange(1024, 65535)]
-    [int] $Port = 8765
+    [int] $Port = 8765,
+    [switch] $OpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
-. (Join-Path $projectRoot 'oracle-settings.ps1')
+. (Join-Path $projectRoot 'scripts/oracle-settings.ps1')
 
 if (-not (Test-Path -LiteralPath $jdbcJar -PathType Leaf)) {
     throw 'Oracle JDBC jar not found. Set ORACLE_JDBC_JAR to an ojdbc11.jar path.'
@@ -17,10 +18,13 @@ $classpath = $buildDirectory + [IO.Path]::PathSeparator + $jdbcJar
 
 Push-Location $projectRoot
 try {
-    & javac '--add-modules' 'jdk.httpserver' '-encoding' 'UTF-8' '-cp' $jdbcJar '-d' $buildDirectory (Join-Path $projectRoot 'ProcedureRunner.java') (Join-Path $projectRoot 'OracleJdbc.java') (Join-Path $projectRoot 'OracleConfig.java')
+    $sources = 'ProcedureRunner.java', 'ViewQuery.java', 'OracleJdbc.java', 'OracleConfig.java' | ForEach-Object { Join-Path $sourceDirectory $_ }
+    & javac '--add-modules' 'jdk.httpserver' '-encoding' 'UTF-8' '-cp' $jdbcJar '-d' $buildDirectory @sources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    & java '--add-modules' 'jdk.httpserver' '-cp' $classpath 'ProcedureRunner' '--port' "$Port" '--web' 'web'
+    $runnerArgs = @('--port', "$Port", '--web', 'web')
+    if ($OpenBrowser) { $runnerArgs += '--browser' }
+    & java '--add-modules' 'jdk.httpserver' '-cp' $classpath 'ProcedureRunner' @runnerArgs
     exit $LASTEXITCODE
 }
 finally {

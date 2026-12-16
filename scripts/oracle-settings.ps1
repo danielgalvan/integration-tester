@@ -1,3 +1,4 @@
+$sourceDirectory = Join-Path $projectRoot 'src/main/java'
 $configFile = $env:ORACLE_CONFIG_FILE
 if ([string]::IsNullOrWhiteSpace($configFile)) { $configFile = '.env.local' }
 if (-not [IO.Path]::IsPathRooted($configFile)) {

@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="runner-token" content="__RUNNER_TOKEN__">
+<title>Simulador de integração</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fa;color:#172d42;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:28px 20px}
+nav,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav,.bar{justify-content:space-between}
+a,.link{color:#00695e;text-decoration:none}
+a:hover,.link:hover{text-decoration:underline}
+small,label,summary{font-size:13px;font-weight:600}
+small{color:#00695e;background:#d9f2ec;padding:5px 12px;border-radius:16px}
+h1{font-size:clamp(25px,4vw,34px);letter-spacing:-1px;margin:24px 0 4px}
+h2{font-size:18px;margin:0}
+p{margin:6px 0;color:#52667a}
+section{margin:18px 0;background:white;padding:22px;border-radius:14px;border:1px solid #dae2eb}
+.row{align-items:end;margin-top:14px}
+label{flex:1;min-width:170px}
+input,select,button{font:inherit;border-radius:7px;border:1px solid #c1cfdb;background:white;color:inherit;min-height:42px;padding:9px 13px}
+input,select{display:block;width:100%;margin-top:5px;font:15px monospace}
+button{cursor:pointer;font-size:14px;font-weight:600}
+button:hover:not(:disabled){border-color:#007868}
+button:disabled{opacity:.48;cursor:default}
+.primary,button[aria-pressed=true]{color:white;background:#00695e;border-color:#00695e}
+.link{border:0;padding-left:0}
+fieldset{padding:0;border:0;margin:0;min-width:0}
+details{margin-top:14px}
+summary{cursor:pointer}
+#columns{color:#52667a;font:13px/2 monospace;overflow-wrap:anywhere}
+#status{overflow-wrap:anywhere}
+.error{color:#ac2828}
+#output{margin-top:15px;max-height:480px;overflow:auto;border-radius:8px;background:#f4f7fa}
+pre{background:#14293b;color:#d1f8ee;margin:0;padding:20px;font:14px/1.65 monospace;min-height:140px}
+table{width:100%;border-collapse:collapse;font:14px monospace;white-space:pre}
+td,th{padding:12px;text-align:left;border-bottom:1px solid #dae2eb}
+th{position:sticky;top:0;background:#e4edf5}
+#summary{font-size:14px}
+@media(max-width:560px){section{padding:15px}label{flex-basis:100%}.row button{flex:auto}}
+</style>
+<main>
+<nav><a href="/">← Menu principal</a><small>Oracle · Somente leitura</small></nav>
+<h1>Simulador de integração</h1>
+<p>Consulte uma view e confira os dados que a integração poderá receber.</p>
+<fieldset id="controls">
+<section>
+<h2>1. Conexão</h2>
+<div class="row"><label>Ambiente<select id="connection"></select></label>
+<button id="test" disabled>Testar conexão</button></div>
+<p id="environment"></p>
+</section>
+<section>
+<h2>2. Consulta</h2>
+<div class="row"><label>View<input id="view" placeholder="VIEW ou SCHEMA.VIEW" autocomplete="off" spellcheck="false" disabled></label>
+<button id="load" disabled>Carregar colunas</button></div>
+<details id="catalog" hidden><summary id="count"></summary><div id="columns"></div></details>
+<form id="filters" hidden>
+<div id="fields"></div>
+<div class="bar row"><button class="link" type="button" id="add">+ Adicionar filtro</button>
+<button class="primary" id="run">Executar consulta</button></div>
+<p>Os filtros usam igualdade e são combinados com E. Até 500 registros.</p>
+</form>
+</section>
+</fieldset>
+<p id="status" role="status">Selecione o ambiente e teste a conexão.</p>
+<section>
+<div class="bar"><h2>3. Retorno</h2><span id="summary"></span></div>
+<div class="bar row"><div>
+<button id="json" aria-pressed="true">JSON</button>
+<button id="table" aria-pressed="false">Tabela</button>
+</div><button id="copy" disabled>Copiar JSON</button></div>
+<div id="output"><pre>Aguardando consulta…</pre></div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const token = document.querySelector('meta[name="runner-token"]').content;
+let columns = {}, result = null, json = '', mode = 'json';
+function statusMessage(text, error=false) {
+  $('status').textContent = text;
+  $('status').className = error ? 'error' : '';
+}
+async function api(path, body) {
+  const options = {headers:{'X-Runner-Token':token}};
+  if (body) {
+    options.method = 'POST';
+    options.body = new URLSearchParams({connection:$('connection').value,...body});
+  }
+  const response = await fetch('/api/'+path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.oracleError || data.error || 'Falha na consulta.');
+  return data;
+}
+async function busy(message, action) {
+  $('controls').disabled = true;
+  statusMessage(message);
+  try { await action(); }
+  catch (error) { statusMessage(error.message,true); }
+  finally { $('controls').disabled = false; }
+}
+function clearResult() {
+  result = null;
+  json = '';
+  $('summary').textContent = '';
+  $('copy').disabled = true;
+  $('output').replaceChildren(document.createElement('pre'));
+  $('output').firstChild.textContent = 'Aguardando consulta…';
+}
+function resetView() {
+  clearResult();
+  $('catalog').hidden = $('filters').hidden = true;
+  $('fields').replaceChildren();
+  columns = {};
+  $('load').disabled = $('view').disabled || !$('view').value.trim();
+  statusMessage('Informe a view e carregue as colunas.');
+}
+function resetConnection() {
+  $('environment').textContent = '';
+  $('view').disabled = true;
+  resetView();
+  statusMessage('Teste a conexão para consultar views.');
+}
+$('connection').onchange = resetConnection;
+$('view').oninput = resetView;
+$('test').onclick = () => {
+  resetConnection();
+  busy('Testando conexão…', async () => {
+    const data = await api('test',{});
+    $('environment').textContent = [data.connection,data.service,data.schema,data.elapsedMs+' ms'].join(' · ');
+    $('view').disabled = false;
+    resetView();
+  });
+};
+function filterOptions() {
+  const selects = [...$('fields').querySelectorAll('select')];
+  const selected = selects.map(s => s.value);
+  for (const s of selects) {
+    for (const o of s.options) o.disabled = o.value !== s.value && selected.includes(o.value);
+  }
+  $('add').disabled = !selects.length || selects.length >= selects[0].length;
+  clearResult();
+  statusMessage('Informe os valores dos filtros.');
+}
+function addFilter() {
+  const taken = [...$('fields').querySelectorAll('select')].map(s => s.value);
+  const row = document.createElement('div');
+  row.className = 'row';
+  const select = document.createElement('select');
+  for (const [key,type] of Object.entries(columns)) {
+    if (['NUMBER','FLOAT','CHAR','NCHAR','VARCHAR2','NVARCHAR2'].includes(type))
+      select.add(new Option(key+' · '+type,key));
+  }
+  if (!select.length) throw new Error('Esta view não tem colunas de texto ou número para filtrar.');
+  select.value = [...select.options].find(o => !taken.includes(o.value)).value;
+  const input = document.createElement('input');
+  input.required = true;
+  input.autocomplete = 'off';
+  for (const [title,element] of [['Coluna',select],['Valor',input]]) {
+    const label = document.createElement('label');
+    label.append(title,element);
+    row.append(label);
+  }
+  if (taken.length) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Remover';
+    remove.onclick = () => {row.remove(); filterOptions();};
+    row.append(remove);
+  }
+  $('fields').append(row);
+  input.oninput = filterOptions;
+  select.onchange = () => {
+    input.value = '';
+    input.inputMode = ['NUMBER','FLOAT'].includes(columns[select.value]) ? 'decimal' : 'text';
+    filterOptions();
+  };
+  select.onchange();
+}
+$('add').onclick = addFilter;
+$('load').onclick = () => {
+  resetView();
+  busy('Carregando colunas…',async () => {
+    const data = await api('view/columns',{view:$('view').value.trim()});
+    columns = data.columns;
+    $('view').value = data.view;
+    $('count').textContent = Object.keys(columns).length+' colunas disponíveis';
+    $('columns').textContent = Object.entries(columns).map(([k,v]) => k+' ('+v+')').join(' · ');
+    $('catalog').hidden = false;
+    addFilter();
+    $('filters').hidden = false;
+  });
+};
+// Decimal text comes directly from BigDecimal, without conversion to a JS Number.
+function formatJson(data) {
+  if (!data.rows.length) return '[]';
+  const keys = Object.keys(data.columns);
+  return '[\n'+data.rows.map(row => '  {\n'+keys.map((key,i) => {
+    const number = ['NUMBER','FLOAT'].includes(data.columns[key]);
+    return '    '+JSON.stringify(key)+': '+(number && row[i] !== null ? row[i] : JSON.stringify(row[i]));
+  }).join(',\n')+'\n  }').join(',\n')+'\n]';
+}
+function display(tab) {
+  mode = tab;
+  for (const name of ['json','table']) $(name).setAttribute('aria-pressed',String(name === tab));
+  if (!result) return;
+  const node = document.createElement(tab === 'json' ? 'pre' : 'table');
+  if (tab === 'json') node.textContent = json;
+  else {
+    const header = node.createTHead().insertRow();
+    for (const key of Object.keys(result.columns)) {
+      const th = document.createElement('th');
+      th.textContent = key;
+      header.append(th);
+    }
+    const body = node.createTBody();
+    for (const values of result.rows) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value ?? 'NULL';
+    }
+  }
+  $('output').replaceChildren(node);
+}
+$('filters').onsubmit = event => {
+  event.preventDefault();
+  const body = {view:$('view').value};
+  for (const row of $('fields').children)
+    body['filter.'+row.querySelector('select').value] = row.querySelector('input').value;
+  clearResult();
+  busy('Consultando…',async () => {
+    result = await api('view/query',body);
+    json = formatJson(result);
+    const n = result.rows.length;
+    $('summary').textContent = n+(n === 1 ? ' registro' : ' registros')+' · '+result.elapsedMs+' ms';
+    statusMessage(result.truncated ? 'Exibindo os primeiros 500 registros. Refine os filtros.' :
+      n ? 'Consulta concluída.' : 'Nenhum registro encontrado.');
+    $('copy').disabled = false;
+    display(mode);
+  });
+};
+$('json').onclick = () => display('json');
+$('table').onclick = () => display('table');
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(json); statusMessage('JSON copiado.'); }
+  catch { display('json'); statusMessage('Selecione o JSON e copie manualmente.',true); }
+};
+busy('Carregando ambientes…', async () => {
+  const data = await api('connections');
+  for (const item of data.connections)
+    if (item.configured) $('connection').add(new Option(item.name,item.name));
+  if (!$('connection').length) throw new Error('Nenhum ambiente configurado.');
+  $('test').disabled = false;
+  resetConnection();
+});
+</script>
+</html>
