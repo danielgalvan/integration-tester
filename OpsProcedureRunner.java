@@ -15,7 +15,6 @@ import java.nio.file.Path;
 import java.sql.CallableStatement;
 import java.sql.Clob;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -442,13 +441,7 @@ public final class OpsProcedureRunner {
     }
 
     private static Connection open(Profile profile) throws SQLException {
-        Properties credentials = new Properties();
-        credentials.setProperty("user", profile.user);
-        credentials.setProperty("password", profile.password);
-        credentials.setProperty("oracle.net.CONNECT_TIMEOUT", "8000");
-        credentials.setProperty("oracle.jdbc.ReadTimeout", "30000");
-        String url = "jdbc:oracle:thin:@//" + profile.host + ":" + profile.port + "/" + profile.service;
-        return DriverManager.getConnection(url, credentials);
+        return OpsJdbc.open(profile.host, profile.port, profile.service, profile.user, profile.password, 30000);
     }
 
     private static void setReadOnly(Connection connection) throws SQLException {

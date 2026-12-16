@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Clob;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -101,20 +100,8 @@ public final class OpsOracle {
     }
 
     private static void runQuery(ConnectionInfo info, String sql, int maxRows) throws SQLException, IOException {
-        Properties credentials = new Properties();
-        credentials.setProperty("user", info.user());
-        credentials.setProperty("password", info.password());
-        credentials.setProperty("oracle.net.CONNECT_TIMEOUT", "8000");
-        credentials.setProperty("oracle.jdbc.ReadTimeout", "15000");
-
-        try {
-            Class.forName("oracle.jdbc.OracleDriver");
-        } catch (ClassNotFoundException error) {
-            throw new IllegalStateException("Oracle JDBC driver is missing from the classpath.", error);
-        }
-
-        String url = "jdbc:oracle:thin:@//" + info.host() + ":" + info.port() + "/" + info.service();
-        try (Connection connection = DriverManager.getConnection(url, credentials)) {
+        try (Connection connection = OpsJdbc.open(info.host(), info.port(), info.service(),
+                info.user(), info.password(), 15000)) {
             connection.setAutoCommit(false);
             try (Statement readOnly = connection.createStatement()) {
                 readOnly.execute("SET TRANSACTION READ ONLY");

@@ -1,6 +1,6 @@
 # Ferramentas Oracle do Autcom
 
-O projeto tem um cliente JDBC de consulta e um runner local de procedures para as conexões `OPSProjetos` e `OPS`. O runner reutiliza por padrão o arquivo local `C:\projetos\auditoria\backend\.env` do backend Auditoria, respeitando `APP_CONFIG_PROFILE` e os aliases permitidos pelo perfil. Defina `OPS_RUNNER_CONFIG` para apontar a outro arquivo. Se o arquivo do Auditoria não estiver disponível, usa `.env.ops.local`.
+O projeto tem um cliente JDBC de consulta e um runner local de procedures para as conexões `OPSProjetos` e `OPS`. O runner usa por padrão o arquivo local `.env.ops.local`; defina `OPS_RUNNER_CONFIG` para apontar a outro arquivo. Se o arquivo local não existir, usa `C:\projetos\auditoria\backend\.env`. A configuração selecionada respeita `APP_CONFIG_PROFILE` e os aliases permitidos pelo perfil.
 
 ## Runner de procedures
 

@@ -39,7 +39,7 @@ else {
 
 Push-Location $projectRoot
 try {
-    & javac -encoding UTF-8 -cp $jdbcJar -d $buildDirectory $sourceFile
+    & javac -encoding UTF-8 -cp $jdbcJar -d $buildDirectory $sourceFile (Join-Path $projectRoot 'OpsJdbc.java')
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }

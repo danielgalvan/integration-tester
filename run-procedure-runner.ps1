@@ -11,12 +11,12 @@ if ([string]::IsNullOrWhiteSpace($jdbcJar)) {
     $jdbcJar = 'C:\oracle\instantclient_23_26\ojdbc11.jar'
 }
 if ([string]::IsNullOrWhiteSpace($runnerConfig)) {
-    $auditoriaConfig = 'C:\projetos\auditoria\backend\.env'
-    if (Test-Path -LiteralPath $auditoriaConfig -PathType Leaf) {
-        $runnerConfig = $auditoriaConfig
+    $localConfig = Join-Path $projectRoot '.env.ops.local'
+    if (Test-Path -LiteralPath $localConfig -PathType Leaf) {
+        $runnerConfig = $localConfig
     }
     else {
-        $runnerConfig = Join-Path $projectRoot '.env.ops.local'
+        $runnerConfig = 'C:\projetos\auditoria\backend\.env'
     }
 }
 if (-not (Test-Path -LiteralPath $jdbcJar -PathType Leaf)) {
@@ -29,7 +29,7 @@ $classpath = $buildDirectory + [IO.Path]::PathSeparator + $jdbcJar
 
 Push-Location $projectRoot
 try {
-    & javac '--add-modules' 'jdk.httpserver' '-encoding' 'UTF-8' '-cp' $jdbcJar '-d' $buildDirectory (Join-Path $projectRoot 'OpsProcedureRunner.java')
+    & javac '--add-modules' 'jdk.httpserver' '-encoding' 'UTF-8' '-cp' $jdbcJar '-d' $buildDirectory (Join-Path $projectRoot 'OpsProcedureRunner.java') (Join-Path $projectRoot 'OpsJdbc.java')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     & java '--add-modules' 'jdk.httpserver' '-cp' $classpath 'OpsProcedureRunner' '--port' "$Port" '--config' $runnerConfig '--web' 'web'
