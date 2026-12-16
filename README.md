@@ -22,6 +22,8 @@ Cliente de consultas e servidor local para testar procedures via JDBC.
 
 No Windows, dê dois cliques em `iniciar.bat`. O navegador abre o [menu principal](http://127.0.0.1:8765/). Mantenha a primeira janela do servidor aberta. Novos cliques reutilizam o servidor. Para encerrar, pressione Ctrl+C na primeira janela.
 
+Após testar a conexão, digite três ou mais caracteres do nome da view, procedure ou pacote. A busca mostra até 20 sugestões qualificadas por schema. Clique ou use as setas e Enter para carregar colunas ou parâmetros. Também é possível informar o nome completo. A seleção consulta somente metadados.
+
 ## Runner de procedures
 
 Inicie o servidor local em PowerShell:

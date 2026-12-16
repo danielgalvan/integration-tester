@@ -3,59 +3,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="runner-token" content="__RUNNER_TOKEN__">
-<title>Simulador de integração</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#f3f6fa;color:#172d42;font:15px/1.5 system-ui,sans-serif}
-main{max-width:1120px;margin:auto;padding:28px 20px}
-nav,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-nav,.bar{justify-content:space-between}
-a,.link{color:#00695e;text-decoration:none}
-a:hover,.link:hover{text-decoration:underline}
-small,label,summary{font-size:13px;font-weight:600}
-small{color:#00695e;background:#d9f2ec;padding:5px 12px;border-radius:16px}
-h1{font-size:clamp(25px,4vw,34px);letter-spacing:-1px;margin:24px 0 4px}
-h2{font-size:18px;margin:0}
-p{margin:6px 0;color:#52667a}
-section{margin:18px 0;background:white;padding:22px;border-radius:14px;border:1px solid #dae2eb}
-.row{align-items:end;margin-top:14px}
-label{flex:1;min-width:170px}
-input,select,button{font:inherit;border-radius:7px;border:1px solid #c1cfdb;background:white;color:inherit;min-height:42px;padding:9px 13px}
-input,select{display:block;width:100%;margin-top:5px;font:15px monospace}
-button{cursor:pointer;font-size:14px;font-weight:600}
-button:hover:not(:disabled){border-color:#007868}
-button:disabled{opacity:.48;cursor:default}
-.primary,button[aria-pressed=true]{color:white;background:#00695e;border-color:#00695e}
-.link{border:0;padding-left:0}
-fieldset{padding:0;border:0;margin:0;min-width:0}
-details{margin-top:14px}
-summary{cursor:pointer}
-#columns{color:#52667a;font:13px/2 monospace;overflow-wrap:anywhere}
-#status{overflow-wrap:anywhere}
-.error{color:#ac2828}
-#output{margin-top:15px;max-height:480px;overflow:auto;border-radius:8px;background:#f4f7fa}
-pre{background:#14293b;color:#d1f8ee;margin:0;padding:20px;font:14px/1.65 monospace;min-height:140px}
-table{width:100%;border-collapse:collapse;font:14px monospace;white-space:pre}
-td,th{padding:12px;text-align:left;border-bottom:1px solid #dae2eb}
-th{position:sticky;top:0;background:#e4edf5}
-#summary{font-size:14px}
-@media(max-width:560px){section{padding:15px}label{flex-basis:100%}.row button{flex:auto}}
-</style>
+<title>Simulador de integração · Integration Tester</title>
+<link rel="stylesheet" href="/app.css">
+<body>
+__APP_HEADER__
 <main>
-<nav><a href="/">← Menu principal</a><small>Oracle · Somente leitura</small></nav>
+<a class="back" href="/">← Menu principal</a>
 <h1>Simulador de integração</h1>
-<p>Consulte uma view e confira os dados que a integração poderá receber.</p>
+<p>Consulte uma view em modo de leitura e confira os dados que a integração poderá receber.</p>
 <fieldset id="controls">
 <section>
 <h2>1. Conexão</h2>
 <div class="row"><label>Ambiente<select id="connection"></select></label>
-<button id="test" disabled>Testar conexão</button></div>
-<p id="environment"></p>
+<button class="primary" id="test" disabled>Testar conexão</button></div>
+<p id="environment" class="status">Selecione uma conexão e teste o acesso.</p>
 </section>
 <section>
 <h2>2. Consulta</h2>
-<div class="row"><label>View<input id="view" placeholder="VIEW ou SCHEMA.VIEW" autocomplete="off" spellcheck="false" disabled></label>
-<button id="load" disabled>Carregar colunas</button></div>
+<div class="row"><label>View<input id="view" placeholder="Buscar por parte do nome…" autocomplete="off" spellcheck="false" disabled></label>
+<button class="primary" id="load" disabled>Carregar colunas</button></div>
 <details id="catalog" hidden><summary id="count"></summary><div id="columns"></div></details>
 <form id="filters" hidden>
 <div id="fields"></div>
@@ -65,7 +31,8 @@ th{position:sticky;top:0;background:#e4edf5}
 </form>
 </section>
 </fieldset>
-<p id="status" role="status">Selecione o ambiente e teste a conexão.</p>
+<p id="status" role="status"></p>
+
 <section>
 <div class="bar"><h2>3. Retorno</h2><span id="summary"></span></div>
 <div class="bar row"><div>
@@ -75,6 +42,7 @@ th{position:sticky;top:0;background:#e4edf5}
 <div id="output"><pre>Aguardando consulta…</pre></div>
 </section>
 </main>
+<script src="/catalog.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="runner-token"]').content;
@@ -118,13 +86,14 @@ function resetView() {
   statusMessage('Informe a view e carregue as colunas.');
 }
 function resetConnection() {
-  $('environment').textContent = '';
+  $('environment').textContent = 'Selecione uma conexão e teste o acesso.';
   $('view').disabled = true;
   resetView();
-  statusMessage('Teste a conexão para consultar views.');
+  statusMessage('');
 }
 $('connection').onchange = resetConnection;
 $('view').oninput = resetView;
+attachCatalog($('view'), 'view', () => $('load').click());
 $('test').onclick = () => {
   resetConnection();
   busy('Testando conexão…', async () => {
@@ -255,4 +224,5 @@ busy('Carregando ambientes…', async () => {
   resetConnection();
 });
 </script>
+</body>
 </html>

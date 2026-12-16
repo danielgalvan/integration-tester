@@ -121,12 +121,20 @@ public final class ProcedureRunner {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         String path = exchange.getRequestURI().getPath();
         try {
+            if ("/app.css".equals(path) && "GET".equals(exchange.getRequestMethod())) {
+                sendText(exchange, 200, Files.readString(webRoot.resolve("app.css")), "text/css; charset=utf-8");
+                return;
+            }
             String page = switch (path) {
                 case "/", "/index.html" -> "menu.html";
                 case "/procedures" -> "index.html";
                 case "/simulador" -> "simulador.html";
                 default -> null;
             };
+            if ("/catalog.js".equals(path) && "GET".equals(exchange.getRequestMethod())) {
+                sendText(exchange, 200, Files.readString(webRoot.resolve("catalog.js")), "text/javascript; charset=utf-8");
+                return;
+            }
             if (page != null) {
                 exchange.getResponseHeaders().set("X-Integration-Tester", "1");
                 servePage(exchange, page);
@@ -147,6 +155,8 @@ public final class ProcedureRunner {
             } else if ("POST".equals(exchange.getRequestMethod()) &&
                     ("/api/view/columns".equals(path) || "/api/view/query".equals(path))) {
                 handleView(exchange, path.endsWith("/query"));
+            } else if ("POST".equals(exchange.getRequestMethod()) && "/api/catalog".equals(path)) {
+                searchCatalog(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/parameters".equals(path)) {
                 handleParameters(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/execute".equals(path)) {
@@ -163,6 +173,66 @@ public final class ProcedureRunner {
         } finally {
             exchange.close();
         }
+    }
+
+    private void searchCatalog(HttpExchange exchange) throws IOException, SQLException {
+        var form = readForm(exchange);
+        String connection = required(form, "connection");
+        requireRecentTest(connection);
+        String term = required(form, "term").strip().toUpperCase(Locale.ROOT);
+        if (term.length() < 3 || term.length() > 386 || !term.matches("[A-Z0-9_$#.]+"))
+            throw new BadRequest("Digite pelo menos 3 caracteres do nome Oracle.");
+        String source = switch (required(form, "kind")) {
+            case "view" -> """
+                SELECT owner, object_name AS item
+                  FROM all_objects
+                 WHERE object_type = 'VIEW'
+                   AND INSTR(object_name, ?) > 0
+                """;
+            case "procedure" -> """
+                SELECT owner, NVL2(package_name, package_name || '.', NULL) || object_name AS item
+                  FROM all_arguments
+                 WHERE data_level = 0
+                   AND (INSTR(object_name, ?) > 0 OR INSTR(package_name, ?) > 0)
+                 GROUP BY owner, package_name, object_name, object_id, subprogram_id
+                HAVING MIN(position) > 0
+                """;
+            default -> throw new BadRequest("Tipo de objeto inválido.");
+        };
+        String sql = """
+            SELECT full_name FROM (
+                SELECT DISTINCT owner || '.' || item AS full_name,
+                       CASE WHEN owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') THEN 0 ELSE 1 END AS local_rank,
+                       CASE WHEN item = ? THEN 0 WHEN INSTR(item, ?) = 1 THEN 1 ELSE 2 END AS relevance
+                  FROM (%s)
+                 WHERE INSTR(CASE WHEN INSTR(?, '.') > 0 THEN owner || '.' END || item, ?) > 0
+                   AND REGEXP_LIKE(owner, '^[A-Z][A-Z0-9_$#]*$')
+                   AND REGEXP_LIKE(item, '^[A-Z][A-Z0-9_$#]*([.][A-Z][A-Z0-9_$#]*)?$')
+                 ORDER BY relevance, local_rank, full_name
+            ) WHERE ROWNUM <= 21
+            """.formatted(source);
+        List<String> names = new ArrayList<>();
+        try (Connection db = open(requireProfile(connection))) {
+            db.setAutoCommit(false);
+            setReadOnly(db);
+            try (var stmt = db.prepareStatement(sql)) {
+                stmt.setQueryTimeout(12);
+                int i = 1;
+                stmt.setString(i++, term);
+                stmt.setString(i++, term);
+                String fragment = term.substring(term.lastIndexOf('.') + 1);
+                stmt.setString(i++, fragment);
+                if ("procedure".equals(form.get("kind"))) stmt.setString(i++, fragment);
+                stmt.setString(i++, term);
+                stmt.setString(i, term);
+                try (var rows = stmt.executeQuery()) {
+                    while (rows.next()) names.add(rows.getString(1));
+                }
+            } finally {
+                db.rollback();
+            }
+        }
+        sendJson(exchange, 200, Map.of("items", names.stream().limit(20).toList(), "more", names.size() > 20));
     }
 
     private void handleView(HttpExchange exchange, boolean query) throws IOException, SQLException {
@@ -201,7 +271,9 @@ public final class ProcedureRunner {
             sendText(exchange, 500, "Runner UI file is missing: " + index, "text/plain; charset=utf-8");
             return;
         }
-        String html = Files.readString(index, StandardCharsets.UTF_8).replace("__RUNNER_TOKEN__", requestToken);
+        String html = Files.readString(index, StandardCharsets.UTF_8)
+                .replace("__APP_HEADER__", Files.readString(root.resolve("header.html")))
+                .replace("__RUNNER_TOKEN__", requestToken);
         sendText(exchange, 200, html, "text/html; charset=utf-8");
     }
 
