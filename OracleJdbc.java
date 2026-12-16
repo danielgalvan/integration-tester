@@ -4,8 +4,8 @@ import java.sql.SQLException;
 import java.util.Properties;
 
 /** Shared Oracle Thin connection factory. The caller owns the transaction and connection. */
-final class OpsJdbc {
-    private OpsJdbc() {}
+final class OracleJdbc {
+    private OracleJdbc() {}
 
     static Connection open(String host, String port, String service, String user,
                            String password, int readTimeoutMs) throws SQLException {

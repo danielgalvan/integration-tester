@@ -1,3 +1,15 @@
-.env.ops.local
+.env
+.env.*
+!.env.example
+*.local
+*.log
+*.class
+*.jar
+*.pem
+*.key
+*.p12
+*.jks
+*.sso
 /build/
 /out/
+/private/

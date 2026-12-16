@@ -28,29 +28,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 /** Local-only Oracle procedure runner. Request values are always JDBC binds. */
-public final class OpsProcedureRunner {
+public final class ProcedureRunner {
     private static final int MAX_REQUEST_BYTES = 12 * 1024 * 1024;
     private static final int TEST_TTL_SECONDS = 600;
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_$#]{0,127}");
     private static final Pattern DECIMAL_NUMBER = Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)");
 
     private final HttpServer server;
-    private final Map<String, Profile> profiles;
+    private final Map<String, OracleConfig.Target> profiles;
     private final String activeConfigProfile;
     private final Path webRoot;
     private final String requestToken = UUID.randomUUID().toString();
     private final Map<String, Instant> successfulTests = new ConcurrentHashMap<>();
 
-    private OpsProcedureRunner(int port, Path configPath, Path webRoot) throws IOException {
-        LoadedConfig loadedConfig = loadProfiles(configPath);
-        this.profiles = loadedConfig.profiles;
+    private ProcedureRunner(int port, Path configPath, Path webRoot) throws IOException {
+        OracleConfig loadedConfig = new OracleConfig(configPath);
+        this.profiles = loadedConfig.targets;
         this.activeConfigProfile = loadedConfig.profile;
         this.webRoot = webRoot;
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -60,7 +59,7 @@ public final class OpsProcedureRunner {
 
     public static void main(String[] args) throws Exception {
         int port = 8765;
-        Path config = Path.of(".env.ops.local");
+        Path config = OracleConfig.path();
         Path web = Path.of("web");
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -68,14 +67,14 @@ public final class OpsProcedureRunner {
                 case "--config" -> config = Path.of(args[++i]);
                 case "--web" -> web = Path.of(args[++i]);
                 case "--help", "-h" -> {
-                    System.out.println("Usage: OpsProcedureRunner [--port 8765] [--config .env.ops.local] [--web web]");
+                    System.out.println("Usage: ProcedureRunner [--port 8765] [--config .env.local] [--web web]");
                     return;
                 }
                 default -> throw new IllegalArgumentException("Unknown option: " + args[i]);
             }
         }
 
-        OpsProcedureRunner runner = new OpsProcedureRunner(port, config, web);
+        ProcedureRunner runner = new ProcedureRunner(port, config, web);
         runner.server.start();
         System.out.println("Runner listening at http://127.0.0.1:" + port + "/ (local only)");
     }
@@ -140,8 +139,8 @@ public final class OpsProcedureRunner {
 
     private void handleConnections(HttpExchange exchange) throws IOException {
         List<Map<String, Object>> connections = new ArrayList<>();
-        for (String name : List.of("OPSProjetos", "OPS")) {
-            Profile profile = profiles.get(name);
+        for (String name : profiles.keySet()) {
+            OracleConfig.Target profile = profiles.get(name);
             connections.add(Map.of("name", name, "configured", profile != null));
         }
         sendJson(exchange, 200, Map.of("connections", connections, "profile", activeConfigProfile));
@@ -150,7 +149,7 @@ public final class OpsProcedureRunner {
     private void handleTest(HttpExchange exchange) throws IOException, SQLException {
         Map<String, String> form = readForm(exchange);
         String name = required(form, "connection");
-        Profile profile = requireProfile(name);
+        OracleConfig.Target profile = requireProfile(name);
         long started = System.nanoTime();
         Map<String, Object> result = new LinkedHashMap<>();
         try (Connection connection = open(profile)) {
@@ -181,7 +180,7 @@ public final class OpsProcedureRunner {
         String connectionName = required(form, "connection");
         requireRecentTest(connectionName);
         ProcedureRef ref = ProcedureRef.parse(required(form, "procedure"));
-        Profile profile = requireProfile(connectionName);
+        OracleConfig.Target profile = requireProfile(connectionName);
 
         List<Signature> signatures;
         try (Connection connection = open(profile)) {
@@ -206,7 +205,7 @@ public final class OpsProcedureRunner {
         boolean rollbackAfter = parseRollback(form);
         validateCommitConfirmation(form, rollbackAfter);
         requireRecentTest(connectionName);
-        Profile profile = requireProfile(connectionName);
+        OracleConfig.Target profile = requireProfile(connectionName);
         long started = System.nanoTime();
         List<String> outputClobs = new ArrayList<>();
         Connection connection = null;
@@ -434,14 +433,14 @@ public final class OpsProcedureRunner {
         }
     }
 
-    private Profile requireProfile(String name) {
-        Profile profile = profiles.get(name);
+    private OracleConfig.Target requireProfile(String name) {
+        OracleConfig.Target profile = profiles.get(name);
         if (profile == null) throw new BadRequest("Connection is not configured: " + name);
         return profile;
     }
 
-    private static Connection open(Profile profile) throws SQLException {
-        return OpsJdbc.open(profile.host, profile.port, profile.service, profile.user, profile.password, 30000);
+    private static Connection open(OracleConfig.Target profile) throws SQLException {
+        return OracleJdbc.open(profile.host(), profile.port(), profile.service(), profile.user(), profile.password(), 30000);
     }
 
     private static void setReadOnly(Connection connection) throws SQLException {
@@ -449,60 +448,6 @@ public final class OpsProcedureRunner {
             statement.execute("SET TRANSACTION READ ONLY");
         }
     }
-
-    private static LoadedConfig loadProfiles(Path configPath) throws IOException {
-        Path resolved = configPath.isAbsolute() ? configPath : Path.of(System.getProperty("user.dir")).resolve(configPath);
-        Properties local = new Properties();
-        if (Files.isRegularFile(resolved)) {
-            try (Reader reader = Files.newBufferedReader(resolved, StandardCharsets.UTF_8)) {
-                local.load(reader);
-            }
-        }
-        String profile = value(local, "APP_CONFIG_PROFILE");
-        if (profile == null || profile.isBlank()) profile = "development";
-        profile = profile.toLowerCase(Locale.ROOT);
-        List<String> permitted = switch (profile) {
-            case "development" -> List.of("OPSProjetos", "OPS");
-            case "homologation" -> List.of("OPSProjetos");
-            case "production" -> List.of("OPS");
-            default -> throw new IOException("Unsupported APP_CONFIG_PROFILE in Oracle configuration.");
-        };
-        Map<String, Profile> result = new LinkedHashMap<>();
-        if (permitted.contains("OPSProjetos")) {
-            addProfile(result, local, "OPSProjetos", new String[]{"OPSPROJETOS_DB_", "ORACLE_OPS_PROJETOS_"});
-        }
-        if (permitted.contains("OPS")) {
-            addProfile(result, local, "OPS", new String[]{"OPS_DB_", "ORACLE_OPS_"});
-        }
-        return new LoadedConfig(result, profile);
-    }
-
-    private static void addProfile(Map<String, Profile> result, Properties local, String name, String[] prefixes) {
-        String host = profileValue(local, prefixes, "HOST");
-        String port = profileValue(local, prefixes, "PORT");
-        String service = profileValue(local, prefixes, "SERVICE");
-        String user = profileValue(local, prefixes, "USER");
-        String password = profileValue(local, prefixes, "PASSWORD");
-        if (nonBlank(host) && nonBlank(port) && nonBlank(service) && nonBlank(user) && nonBlank(password)) {
-            result.put(name, new Profile(name, host, port, service, user, password));
-        }
-    }
-
-    private static String profileValue(Properties local, String[] prefixes, String suffix) {
-        for (String prefix : prefixes) {
-            String result = value(local, prefix + suffix);
-            if (nonBlank(result)) return result;
-        }
-        return null;
-    }
-
-    private static String value(Properties local, String key) {
-        String fromEnvironment = System.getenv(key);
-        if (fromEnvironment != null && !fromEnvironment.isBlank()) return fromEnvironment;
-        return local.getProperty(key);
-    }
-
-    private static boolean nonBlank(String value) { return value != null && !value.isBlank(); }
 
     private static Map<String, String> readForm(HttpExchange exchange) throws IOException {
         byte[] bytes = readLimited(exchange.getRequestBody(), MAX_REQUEST_BYTES);
@@ -578,8 +523,6 @@ public final class OpsProcedureRunner {
         try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
     }
 
-    private record Profile(String name, String host, String port, String service, String user, String password) { }
-    private record LoadedConfig(Map<String, Profile> profiles, String profile) { }
 
     private record ProcedureRef(String displayInput, String owner, String packageName, String objectName) {
         static ProcedureRef parse(String input) {

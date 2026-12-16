@@ -1,6 +1,5 @@
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,59 +9,29 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Locale;
-import java.util.Properties;
 import java.util.regex.Pattern;
 
 /** A small Oracle JDBC client restricted to single-statement SELECT queries. */
-public final class OpsOracle {
+public final class OracleQuery {
     private static final Pattern SELECT = Pattern.compile("(?is)^SELECT\\b");
     private static final Pattern FOR_UPDATE = Pattern.compile("(?is)\\bFOR\\s+UPDATE\\b");
     private static final int DEFAULT_MAX_ROWS = 500;
     private static final int MAX_ALLOWED_ROWS = 100_000;
 
-    private OpsOracle() {}
+    private OracleQuery() {}
 
     public static void main(String[] args) {
         try {
             Options options = Options.parse(args);
-            Properties config = loadConfig();
-            ConnectionInfo info = ConnectionInfo.from(config, options.connectionName());
+            var info = new OracleConfig(OracleConfig.path()).select(options.connectionName());
             String sql = options.probe() ? probeSql() : readSqlFile(options.sqlFile());
             sql = validateSelect(sql);
             runQuery(info, sql, options.maxRows());
         } catch (Exception error) {
             String message = error.getMessage();
-            System.err.println("OPS_ORACLE_ERROR|" + (message == null ? error.getClass().getSimpleName() : message));
+            System.err.println("ORACLE_ERROR|" + (message == null ? error.getClass().getSimpleName() : message));
             System.exit(1);
         }
-    }
-
-    private static Properties loadConfig() throws IOException {
-        String configuredPath = System.getenv("OPS_ENV_FILE");
-        Path path = configuredPath == null || configuredPath.isBlank()
-                ? Path.of(".env.ops.local")
-                : Path.of(configuredPath);
-        if (!path.isAbsolute()) {
-            path = Path.of(System.getProperty("user.dir")).resolve(path);
-        }
-        if (!Files.isRegularFile(path)) {
-            throw new IOException("Local config file not found: " + path);
-        }
-
-        Properties properties = new Properties();
-        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            properties.load(reader);
-        }
-        return properties;
-    }
-
-    private static String configValue(Properties properties, String key) {
-        String fromEnvironment = System.getenv(key);
-        if (fromEnvironment != null && !fromEnvironment.isBlank()) {
-            return fromEnvironment;
-        }
-        return properties.getProperty(key);
     }
 
     private static String readSqlFile(Path path) throws IOException {
@@ -99,8 +68,8 @@ public final class OpsOracle {
                 + "(SELECT COUNT(*) FROM USER_TABLES) AS USER_TABLE_COUNT FROM DUAL";
     }
 
-    private static void runQuery(ConnectionInfo info, String sql, int maxRows) throws SQLException, IOException {
-        try (Connection connection = OpsJdbc.open(info.host(), info.port(), info.service(),
+    private static void runQuery(OracleConfig.Target info, String sql, int maxRows) throws SQLException, IOException {
+        try (Connection connection = OracleJdbc.open(info.host(), info.port(), info.service(),
                 info.user(), info.password(), 15000)) {
             connection.setAutoCommit(false);
             try (Statement readOnly = connection.createStatement()) {
@@ -163,41 +132,9 @@ public final class OpsOracle {
         return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
 
-    private record ConnectionInfo(String name, String host, String port, String service, String user, String password) {
-        static ConnectionInfo from(Properties properties, String requestedName) {
-            String normalized = requestedName.replace("_", "").toUpperCase(Locale.ROOT);
-            String prefix;
-            String canonicalName;
-            if (normalized.equals("OPSPROJETOS")) {
-                prefix = "OPSPROJETOS_DB_";
-                canonicalName = "OPSProjetos";
-            } else if (normalized.equals("OPS")) {
-                prefix = "OPS_DB_";
-                canonicalName = "OPS";
-            } else {
-                throw new IllegalArgumentException("Connection must be OPSProjetos or OPS.");
-            }
-
-            String host = required(properties, prefix + "HOST");
-            String port = required(properties, prefix + "PORT");
-            String service = required(properties, prefix + "SERVICE");
-            String user = required(properties, prefix + "USER");
-            String password = required(properties, prefix + "PASSWORD");
-            return new ConnectionInfo(canonicalName, host, port, service, user, password);
-        }
-
-        private static String required(Properties properties, String key) {
-            String value = configValue(properties, key);
-            if (value == null || value.isBlank()) {
-                throw new IllegalArgumentException("Missing config value: " + key);
-            }
-            return value;
-        }
-    }
-
     private record Options(String connectionName, Path sqlFile, boolean probe, int maxRows) {
         static Options parse(String[] args) {
-            String connection = "OPSProjetos";
+            String connection = null;
             Path sqlFile = null;
             boolean probe = false;
             int maxRows = DEFAULT_MAX_ROWS;
@@ -235,7 +172,7 @@ public final class OpsOracle {
         }
 
         private static void printUsage() {
-            System.out.println("Usage: run-oracle.ps1 [--connection OPSProjetos|OPS] (--probe | --file query.sql) [--max-rows N]");
+            System.out.println("Usage: run-oracle.ps1 [--connection ALIAS] (--probe | --file query.sql) [--max-rows N]");
         }
     }
 }
