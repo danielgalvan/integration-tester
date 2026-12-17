@@ -4,7 +4,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 final class ViewQuery {
-    private static final Pattern NAME = Pattern.compile("[A-Z][A-Z0-9_$#]{0,127}");
+    private static final Pattern NAME = Pattern.compile("[A-Z][A-Z0-9_$#]{0,127}", Pattern.CASE_INSENSITIVE);
     private static final int LIMIT = 500;
 
     private static String identifier(String text) {

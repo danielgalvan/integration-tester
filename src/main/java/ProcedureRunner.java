@@ -24,6 +24,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -90,6 +91,7 @@ public final class ProcedureRunner {
                 System.exit(1);
             }
             System.out.println("Integration Tester ja iniciado: " + home);
+            System.out.println("Os logs aparecem no terminal que iniciou o servidor original.");
         }
         if (browser) {
             try {
@@ -117,6 +119,8 @@ public final class ProcedureRunner {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
+        long started = System.nanoTime();
+        String detail = "";
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         String path = exchange.getRequestURI().getPath();
@@ -151,28 +155,48 @@ public final class ProcedureRunner {
             if ("GET".equals(exchange.getRequestMethod()) && "/api/connections".equals(path)) {
                 handleConnections(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/test".equals(path)) {
-                handleTest(exchange);
+                detail = handleTest(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) &&
                     ("/api/view/columns".equals(path) || "/api/view/query".equals(path))) {
-                handleView(exchange, path.endsWith("/query"));
+                detail = handleView(exchange, path.endsWith("/query"));
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/catalog".equals(path)) {
                 searchCatalog(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/parameters".equals(path)) {
                 handleParameters(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/execute".equals(path)) {
-                handleExecute(exchange);
+                detail = handleExecute(exchange);
             } else {
                 sendJson(exchange, 404, Map.of("error", "Not found"));
             }
         } catch (BadRequest error) {
+            // Some validation messages include user input. Log only the fixed prefix.
+            detail = " validacao=" + error.logReason;
             sendJson(exchange, 400, Map.of("error", error.getMessage()));
         } catch (SQLException error) {
+            detail = sqlLog(error);
             sendJson(exchange, 502, oracleError(error));
         } catch (Exception error) {
+            detail = " erro=" + error.getClass().getSimpleName();
             sendJson(exchange, 500, Map.of("error", safeMessage(error)));
         } finally {
             exchange.close();
+            int status = exchange.getResponseCode();
+            if (path.startsWith("/api/") || status >= 400 || status < 0) {
+                String route = switch (path) {
+                    case "/api/connections", "/api/test", "/api/catalog", "/api/parameters",
+                         "/api/execute", "/api/view/columns", "/api/view/query" -> path;
+                    default -> "/outro";
+                };
+                System.out.printf("%1$tF %1$tT [%2$s] %3$s %4$s HTTP %5$d %6$dms%7$s%n",
+                        LocalDateTime.now(), status == 200 ? "INFO" : "ERRO",
+                        exchange.getRequestMethod(), route, status, elapsedMs(started), detail);
+            }
         }
+    }
+
+    private static String sqlLog(SQLException error) {
+        return error.getErrorCode() == 0 ? " erro=" + error.getClass().getSimpleName()
+                : " ORA-%05d".formatted(error.getErrorCode());
     }
 
     private void searchCatalog(HttpExchange exchange) throws IOException, SQLException {
@@ -235,7 +259,7 @@ public final class ProcedureRunner {
         sendJson(exchange, 200, Map.of("items", names.stream().limit(20).toList(), "more", names.size() > 20));
     }
 
-    private void handleView(HttpExchange exchange, boolean query) throws IOException, SQLException {
+    private String handleView(HttpExchange exchange, boolean query) throws IOException, SQLException {
         var form = readForm(exchange);
         String name = required(form, "connection");
         requireRecentTest(name);
@@ -247,13 +271,23 @@ public final class ProcedureRunner {
                 setReadOnly(db);
                 result = ViewQuery.run(db, required(form, "view"), form, query);
             } catch (IllegalArgumentException error) {
-                throw new BadRequest(error.getMessage());
+                String reason = switch (String.valueOf(error.getMessage()).split(":", 2)[0]) {
+                    case "Filtro inválido" -> "filtro invalido";
+                    case "Filtro não suportado em", "Tipo de retorno não suportado" -> "tipo nao suportado";
+                    case "Use nomes Oracle simples, sem aspas." -> "identificador Oracle invalido";
+                    case "View não encontrada ou sem acesso." -> "view indisponivel";
+                    case "Informe pelo menos um filtro." -> "filtro ausente";
+                    default -> "consulta invalida";
+                };
+                throw new BadRequest(error.getMessage(), reason);
             } finally {
                 db.rollback();
             }
         }
         result.put("elapsedMs", elapsedMs(started));
         sendJson(exchange, 200, result);
+        return " conexao=" + name + " view=" + result.get("view")
+                + (query ? " linhas=" + ((List<?>) result.get("rows")).size() : "");
     }
 
     private void servePage(HttpExchange exchange, String file) throws IOException {
@@ -286,7 +320,7 @@ public final class ProcedureRunner {
         sendJson(exchange, 200, Map.of("connections", connections, "profile", activeConfigProfile));
     }
 
-    private void handleTest(HttpExchange exchange) throws IOException, SQLException {
+    private String handleTest(HttpExchange exchange) throws IOException, SQLException {
         Map<String, String> form = readForm(exchange);
         String name = required(form, "connection");
         OracleConfig.Target profile = requireProfile(name);
@@ -313,6 +347,7 @@ public final class ProcedureRunner {
         result.put("elapsedMs", elapsedMs(started));
         successfulTests.put(name, Instant.now());
         sendJson(exchange, 200, result);
+        return " conexao=" + name;
     }
 
     private void handleParameters(HttpExchange exchange) throws IOException, SQLException {
@@ -337,7 +372,7 @@ public final class ProcedureRunner {
                 "signatures", output));
     }
 
-    private void handleExecute(HttpExchange exchange) throws IOException, SQLException {
+    private String handleExecute(HttpExchange exchange) throws IOException, SQLException {
         Map<String, String> form = readForm(exchange);
         String connectionName = required(form, "connection");
         ProcedureRef ref = ProcedureRef.parse(required(form, "procedure"));
@@ -383,6 +418,8 @@ public final class ProcedureRunner {
             response.put("elapsedMs", elapsedMs(started));
             response.put("outClobs", outputClobs);
             sendJson(exchange, 200, response);
+            return " conexao=" + connectionName + " rotina=" + signature.routineDisplay()
+                    + " rollback=" + rollbackAfter;
         } catch (SQLException error) {
             if (connection != null) {
                 try { connection.rollback(); } catch (SQLException ignored) { }
@@ -394,6 +431,7 @@ public final class ProcedureRunner {
             response.put("routine", ref.displayInput);
             response.put("elapsedMs", elapsedMs(started));
             sendJson(exchange, 502, response);
+            return " conexao=" + connectionName + " rotina=" + ref.displayInput + sqlLog(error);
         } finally {
             for (Clob clob : temporaryClobs) {
                 try { clob.free(); } catch (SQLException ignored) { }
@@ -789,7 +827,12 @@ public final class ProcedureRunner {
     }
 
     private static final class BadRequest extends RuntimeException {
-        BadRequest(String message) { super(message); }
+        final String logReason;
+        BadRequest(String message) { this(message, "requisicao invalida"); }
+        BadRequest(String message, String logReason) {
+            super(message);
+            this.logReason = logReason;
+        }
     }
 
     private static final class JsonValueValidator {
