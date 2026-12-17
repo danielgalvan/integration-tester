@@ -22,7 +22,7 @@ Cliente de consultas e servidor local para testar procedures via JDBC.
 
 No Windows, dê dois cliques em `iniciar.bat`. O navegador abre o [menu principal](http://127.0.0.1:8765/). Mantenha a primeira janela do servidor aberta. Novos cliques reutilizam o servidor. Para encerrar, pressione Ctrl+C na primeira janela.
 
-Após testar a conexão, digite três ou mais caracteres do nome da view, procedure ou pacote. A busca mostra até 20 sugestões qualificadas por schema. Clique ou use as setas e Enter para carregar colunas ou parâmetros. Também é possível informar o nome completo. A seleção consulta somente metadados.
+Após testar a conexão, digite três ou mais caracteres do nome da view, SQL Table Macro, procedure ou pacote. A busca mostra até 20 sugestões qualificadas por schema. Clique ou use as setas e Enter para carregar colunas ou parâmetros. Também é possível informar o nome completo. A seleção consulta somente metadados.
 
 ## Runner de procedures
 
@@ -43,11 +43,13 @@ O runner não chama procedures automaticamente. Teste a conexão na tela antes d
 O mesmo servidor disponibiliza uma tela independente em [http://127.0.0.1:8765/simulador](http://127.0.0.1:8765/simulador).
 
 1. Escolha e teste a conexão. O teste vale por dez minutos.
-2. Informe `VIEW` ou `SCHEMA.VIEW` e carregue as colunas. Use identificadores Oracle simples.
-3. Escolha uma ou mais colunas de texto ou número e informe os valores. Os filtros usam igualdade, combinados com `AND`, e parâmetros JDBC. Use ponto para decimais.
+2. Escolha **View** ou **SQL Table Macro** e pesquise o objeto. Use `NOME` ou `SCHEMA.NOME`, sem parênteses.
+3. Para views, carregue as colunas e informe ao menos um filtro de igualdade. Os filtros são combinados com `AND`. Para macros, clique em **Carregar parâmetros** e preencha todos os argumentos. Use ponto para decimais.
 4. Execute a consulta e alterne entre tabela e JSON. **Copiar JSON** copia o array exibido, com os nomes originais das colunas. Não há chamada a um gateway externo.
 
-A consulta usa uma transação de leitura e retorna até 500 linhas. Refine os filtros se a resposta exceder o limite de tamanho (cerca de dois milhões de caracteres). São aceitas colunas CHAR, NCHAR, VARCHAR2, NVARCHAR2, NUMBER, FLOAT, DATE, TIMESTAMP, CLOB e NCLOB. Datas e LOBs são exibidos como texto.
+No Oracle 19c, a busca de macros usa a declaração `SQL_MACRO` em `ALL_SOURCE`. São aceitas funções independentes válidas com fonte visível e parâmetros IN VARCHAR2, CHAR ou NUMBER. O simulador lê a ordem em `ALL_ARGUMENTS`, exige valores inclusive para parâmetros com padrão e executa `SELECT * FROM schema.macro(?, ...)` com binds JDBC. As colunas são descobertas na execução. Campos de texto preservam zeros à esquerda.
+
+A consulta usa uma transação de leitura e retorna até 500 linhas. Refine os filtros ou parâmetros se a resposta exceder o limite de tamanho (cerca de dois milhões de caracteres). São aceitas colunas CHAR, NCHAR, VARCHAR2, NVARCHAR2, NUMBER, FLOAT, DATE, TIMESTAMP, CLOB e NCLOB. Datas e LOBs são exibidos como texto.
 
 ## Cliente de consultas SQL
 

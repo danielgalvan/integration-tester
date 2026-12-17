@@ -207,6 +207,7 @@ public final class ProcedureRunner {
         if (term.length() < 3 || term.length() > 386 || !term.matches("[A-Z0-9_$#.]+"))
             throw new BadRequest("Digite pelo menos 3 caracteres do nome Oracle.");
         String source = switch (required(form, "kind")) {
+            case "macro" -> MacroQuery.CATALOG;
             case "view" -> """
                 SELECT owner, object_name AS item
                   FROM all_objects
@@ -269,7 +270,12 @@ public final class ProcedureRunner {
             db.setAutoCommit(false);
             try {
                 setReadOnly(db);
-                result = ViewQuery.run(db, required(form, "view"), form, query);
+                String object = required(form, "view");
+                result = switch (form.getOrDefault("kind", "view")) {
+                    case "view" -> ViewQuery.run(db, object, form, query);
+                    case "macro" -> MacroQuery.run(db, object, form, query);
+                    default -> throw new BadRequest("Tipo de objeto inválido.");
+                };
             } catch (IllegalArgumentException error) {
                 String reason = switch (String.valueOf(error.getMessage()).split(":", 2)[0]) {
                     case "Filtro inválido" -> "filtro invalido";
@@ -286,7 +292,7 @@ public final class ProcedureRunner {
         }
         result.put("elapsedMs", elapsedMs(started));
         sendJson(exchange, 200, result);
-        return " conexao=" + name + " view=" + result.get("view")
+        return " conexao=" + name + " " + form.getOrDefault("kind", "view") + "=" + result.get("view")
                 + (query ? " linhas=" + ((List<?>) result.get("rows")).size() : "");
     }
 

@@ -1,4 +1,4 @@
-function attachCatalog(input, kind, load) {
+function attachCatalog(input, kind, load, selector) {
   const connection = document.getElementById('connection');
   const box = document.createElement('div');
   box.className = 'catalog-search';
@@ -104,6 +104,10 @@ function attachCatalog(input, kind, load) {
   });
   function reset() { close(); cache.clear(); }
   connection.addEventListener('change', reset);
-  document.getElementById(kind === 'view' ? 'test' : 'test-button').addEventListener('click', reset);
+  if (selector) {
+    kind = selector.value;
+    selector.addEventListener('change', () => { reset(); kind = selector.value; });
+  }
+  document.getElementById(kind === 'procedure' ? 'test-button' : 'test').addEventListener('click', reset);
   close();
 }

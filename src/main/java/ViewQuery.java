@@ -7,7 +7,7 @@ final class ViewQuery {
     private static final Pattern NAME = Pattern.compile("[A-Z][A-Z0-9_$#]{0,127}", Pattern.CASE_INSENSITIVE);
     private static final int LIMIT = 500;
 
-    private static String identifier(String text) {
+    static String identifier(String text) {
         if (!NAME.matcher(text).matches())
             throw new IllegalArgumentException("Use nomes Oracle simples, sem aspas.");
         return "\"" + text + "\"";
@@ -82,13 +82,31 @@ final class ViewQuery {
         if (binds.isEmpty()) throw new IllegalArgumentException("Informe pelo menos um filtro.");
         String sql = "SELECT " + select + " FROM " + identifier(owner) + "." + identifier(view)
                 + " WHERE " + conditions;
+        return execute(db, result, sql, binds, columns);
+    }
+
+    static Map<String,Object> execute(Connection db, Map<String,Object> result, String sql,
+                                      List<Object> binds, Map<String,String> columns) throws SQLException {
         var rows = new ArrayList<List<String>>();
         int remaining = 2_000_000;
         try (var stmt = db.prepareStatement(sql)) {
             stmt.setQueryTimeout(25);
             stmt.setMaxRows(LIMIT + 1);
-            for (int i = 0; i < binds.size(); i++) stmt.setObject(i + 1, binds.get(i));
+            for (int i = 0; i < binds.size(); i++) {
+                if (binds.get(i) instanceof BigDecimal n) stmt.setBigDecimal(i + 1, n);
+                else stmt.setString(i + 1, (String) binds.get(i));
+            }
             try (var rs = stmt.executeQuery()) {
+                if (columns.isEmpty()) {
+                    var meta = rs.getMetaData();
+                    for (int i = 1; i <= meta.getColumnCount(); i++) {
+                        String name = meta.getColumnLabel(i);
+                        String type = meta.getColumnTypeName(i);
+                        if (columns.putIfAbsent(name, type) != null)
+                            throw new IllegalArgumentException("Coluna duplicada no retorno: " + name);
+                    }
+                    result.put("columns", columns);
+                }
                 while (rs.next()) {
                     if (rows.size() == LIMIT) {
                         result.put("truncated", true);

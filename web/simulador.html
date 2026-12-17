@@ -10,7 +10,7 @@ __APP_HEADER__
 <main>
 <a class="back" href="/">← Menu principal</a>
 <h1>Simulador de integração</h1>
-<p>Consulte uma view em modo de leitura e confira os dados que a integração poderá receber.</p>
+<p>Consulte uma view ou SQL Table Macro em modo de leitura e confira o retorno da integração.</p>
 <fieldset id="controls">
 <section>
 <h2>1. Conexão</h2>
@@ -20,14 +20,15 @@ __APP_HEADER__
 </section>
 <section>
 <h2>2. Consulta</h2>
-<div class="row"><label>View<input id="view" placeholder="Buscar por parte do nome…" autocomplete="off" spellcheck="false" disabled></label>
+<div class="row"><label>Tipo de objeto<select id="kind" disabled><option value="view">View</option><option value="macro">SQL Table Macro</option></select></label>
+<label>Nome do objeto<input id="view" placeholder="Buscar por parte do nome…" autocomplete="off" spellcheck="false" disabled></label>
 <button class="primary" id="load" disabled>Carregar colunas</button></div>
 <details id="catalog" hidden><summary id="count"></summary><div id="columns"></div></details>
 <form id="filters" hidden>
 <div id="fields"></div>
 <div class="bar row"><button class="link" type="button" id="add">+ Adicionar filtro</button>
 <button class="primary" id="run">Executar consulta</button></div>
-<p>Os filtros usam igualdade e são combinados com E. Até 500 registros.</p>
+<p id="help"></p>
 </form>
 </section>
 </fieldset>
@@ -77,29 +78,38 @@ function clearResult() {
   $('output').replaceChildren(document.createElement('pre'));
   $('output').firstChild.textContent = 'Aguardando consulta…';
 }
+const isMacro = () => $('kind').value === 'macro';
 function resetView() {
   clearResult();
   $('catalog').hidden = $('filters').hidden = true;
   $('fields').replaceChildren();
   columns = {};
   $('load').disabled = $('view').disabled || !$('view').value.trim();
-  statusMessage('Informe a view e carregue as colunas.');
+  $('load').textContent = isMacro() ? 'Carregar parâmetros' : 'Carregar colunas';
+  $('add').hidden = isMacro();
+  $('help').textContent = isMacro() ? 'Preencha os parâmetros na ordem exibida. Até 500 registros.' :
+    'Os filtros usam igualdade e são combinados com E. Até 500 registros.';
+  statusMessage(isMacro() ? 'Informe a macro e carregue os parâmetros.' : 'Informe a view e carregue as colunas.');
 }
 function resetConnection() {
   $('environment').textContent = 'Selecione uma conexão e teste o acesso.';
-  $('view').disabled = true;
+  $('kind').disabled = $('view').disabled = true;
   resetView();
   statusMessage('');
 }
 $('connection').onchange = resetConnection;
 $('view').oninput = resetView;
-attachCatalog($('view'), 'view', () => $('load').click());
+$('kind').onchange = () => {
+  $('view').value = '';
+  resetView();
+};
+attachCatalog($('view'), 'view', () => $('load').click(), $('kind'));
 $('test').onclick = () => {
   resetConnection();
   busy('Testando conexão…', async () => {
     const data = await api('test',{});
     $('environment').textContent = [data.connection,data.service,data.schema,data.elapsedMs+' ms'].join(' · ');
-    $('view').disabled = false;
+    $('kind').disabled = $('view').disabled = false;
     resetView();
   });
 };
@@ -149,16 +159,37 @@ function addFilter() {
   select.onchange();
 }
 $('add').onclick = addFilter;
+function showParameters(parameters) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  for (const [name,type] of Object.entries(parameters)) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.name = 'arg.'+name;
+    input.required = true;
+    input.autocomplete = 'off';
+    input.inputMode = type === 'NUMBER' ? 'decimal' : 'text';
+    input.oninput = () => { clearResult(); statusMessage(''); };
+    label.append(name+' · '+type,input);
+    row.append(label);
+  }
+  $('fields').append(row);
+  if (!row.childElementCount) $('help').textContent = 'Macro sem parâmetros. Até 500 registros.';
+  statusMessage(row.childElementCount ? 'Informe os parâmetros da macro.' : 'Macro pronta para consulta.');
+}
 $('load').onclick = () => {
   resetView();
-  busy('Carregando colunas…',async () => {
-    const data = await api('view/columns',{view:$('view').value.trim()});
-    columns = data.columns;
+  busy(isMacro() ? 'Carregando parâmetros…' : 'Carregando colunas…',async () => {
+    const data = await api('view/columns',{kind:$('kind').value,view:$('view').value.trim()});
     $('view').value = data.view;
-    $('count').textContent = Object.keys(columns).length+' colunas disponíveis';
-    $('columns').textContent = Object.entries(columns).map(([k,v]) => k+' ('+v+')').join(' · ');
-    $('catalog').hidden = false;
-    addFilter();
+    if (isMacro()) showParameters(data.parameters);
+    else {
+      columns = data.columns;
+      $('count').textContent = Object.keys(columns).length+' colunas disponíveis';
+      $('columns').textContent = Object.entries(columns).map(([k,v]) => k+' ('+v+')').join(' · ');
+      $('catalog').hidden = false;
+      addFilter();
+    }
     $('filters').hidden = false;
   });
 };
@@ -194,8 +225,9 @@ function display(tab) {
 }
 $('filters').onsubmit = event => {
   event.preventDefault();
-  const body = {view:$('view').value};
-  for (const row of $('fields').children)
+  const body = {view:$('view').value,kind:$('kind').value};
+  if (isMacro()) Object.assign(body,Object.fromEntries(new FormData(event.currentTarget)));
+  else for (const row of $('fields').children)
     body['filter.'+row.querySelector('select').value] = row.querySelector('input').value;
   clearResult();
   busy('Consultando…',async () => {

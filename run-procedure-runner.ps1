@@ -18,7 +18,7 @@ $classpath = $buildDirectory + [IO.Path]::PathSeparator + $jdbcJar
 
 Push-Location $projectRoot
 try {
-    $sources = 'ProcedureRunner.java', 'ViewQuery.java', 'OracleJdbc.java', 'OracleConfig.java' | ForEach-Object { Join-Path $sourceDirectory $_ }
+    $sources = 'ProcedureRunner.java', 'ViewQuery.java', 'MacroQuery.java', 'OracleJdbc.java', 'OracleConfig.java' | ForEach-Object { Join-Path $sourceDirectory $_ }
     & javac '--add-modules' 'jdk.httpserver' '-encoding' 'UTF-8' '-cp' $jdbcJar '-d' $buildDirectory @sources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
