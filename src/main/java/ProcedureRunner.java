@@ -50,10 +50,12 @@ public final class ProcedureRunner {
     private final Path webRoot;
     private final String requestToken = UUID.randomUUID().toString();
     private final Map<String, Instant> successfulTests = new ConcurrentHashMap<>();
+    private final ReservaLoadWeb loadWeb;
 
     private ProcedureRunner(int port, Path configPath, Path webRoot) throws IOException {
         OracleConfig loadedConfig = new OracleConfig(configPath);
         this.profiles = loadedConfig.targets;
+        this.loadWeb = new ReservaLoadWeb(profiles);
         this.activeConfigProfile = loadedConfig.profile;
         this.webRoot = webRoot;
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
@@ -133,10 +135,11 @@ public final class ProcedureRunner {
                 case "/", "/index.html" -> "menu.html";
                 case "/procedures" -> "index.html";
                 case "/simulador" -> "simulador.html";
+                case "/carga" -> "carga.html";
                 default -> null;
             };
-            if ("/catalog.js".equals(path) && "GET".equals(exchange.getRequestMethod())) {
-                sendText(exchange, 200, Files.readString(webRoot.resolve("catalog.js")), "text/javascript; charset=utf-8");
+            if (("/catalog.js".equals(path) || "/carga-csv.js".equals(path)) && "GET".equals(exchange.getRequestMethod())) {
+                sendText(exchange, 200, Files.readString(webRoot.resolve(path.substring(1))), "text/javascript; charset=utf-8");
                 return;
             }
             if (page != null) {
@@ -152,7 +155,18 @@ public final class ProcedureRunner {
                 sendJson(exchange, 403, Map.of("error", "Invalid local runner token"));
                 return;
             }
-            if ("GET".equals(exchange.getRequestMethod()) && "/api/connections".equals(path)) {
+            if ("GET".equals(exchange.getRequestMethod()) && "/api/load".equals(path)) {
+                sendJson(exchange, 200, loadWeb.status());
+            } else if ("POST".equals(exchange.getRequestMethod()) &&
+                    ("/api/load/start".equals(path) || "/api/load/stop".equals(path))) {
+                try {
+                    sendJson(exchange, 200, loadWeb.change(path.endsWith("/start"), readForm(exchange)));
+                } catch (IllegalArgumentException e) {
+                    throw new BadRequest("Confirme a execução e confira os limites dos parâmetros.");
+                } catch (IllegalStateException e) {
+                    sendJson(exchange, 409, Map.of("error", e.getMessage()));
+                }
+            } else if ("GET".equals(exchange.getRequestMethod()) && "/api/connections".equals(path)) {
                 handleConnections(exchange);
             } else if ("POST".equals(exchange.getRequestMethod()) && "/api/test".equals(path)) {
                 detail = handleTest(exchange);
@@ -181,10 +195,11 @@ public final class ProcedureRunner {
         } finally {
             exchange.close();
             int status = exchange.getResponseCode();
-            if (path.startsWith("/api/") || status >= 400 || status < 0) {
+            if ((path.startsWith("/api/") && !path.equals("/api/load")) || status >= 400 || status < 0) {
                 String route = switch (path) {
                     case "/api/connections", "/api/test", "/api/catalog", "/api/parameters",
-                         "/api/execute", "/api/view/columns", "/api/view/query" -> path;
+                         "/api/execute", "/api/view/columns", "/api/view/query",
+                         "/api/load", "/api/load/start", "/api/load/stop" -> path;
                     default -> "/outro";
                 };
                 System.out.printf("%1$tF %1$tT [%2$s] %3$s %4$s HTTP %5$d %6$dms%7$s%n",

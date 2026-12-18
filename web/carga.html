@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="runner-token" content="__RUNNER_TOKEN__">
+<title>Testes de carga · Integration Tester</title>
+<link rel="stylesheet" href="/app.css">
+<body>
+__APP_HEADER__
+<main class="load">
+  <a class="back" href="/">← Menu principal</a>
+  <h1>Testes de carga</h1>
+  <p>Meça o tempo de resposta da reserva de mercado com consultas simultâneas em homologação.</p>
+  <section>
+    <div class="bar"><h2>1. Destino e massa de dados</h2><span class="badge">Somente leitura</span></div>
+    <div class="row">
+      <label>Ambiente<input id="alias" readonly value="Carregando…"></label>
+      <label class="macro">SQL Table Macro<input readonly value="AUTCOM_RESERVA_MERCADO"></label>
+      <label>Massa local<input id="size" readonly value="massa.jsonl"></label>
+      <button id="refresh">Atualizar</button>
+    </div>
+    <p id="warning" class="error" role="alert"></p>
+  </section>
+  <section>
+    <h2>2. Configuração</h2>
+    <form id="plan">
+      <fieldset class="row" id="fields" disabled>
+        <label>Conexões simultâneas<input required name="workers" type="number" min="1" max="50" value="1"></label>
+        <label>Consultas por conexão<input required name="iterations" type="number" min="1" max="100000" value="100"></label>
+        <label>Aquecimento por conexão<input required name="warmup" type="number" min="0" max="1000" value="0"></label>
+        <label>Timeout por consulta (s)<input required name="timeout" type="number" min="1" max="300" value="10"></label>
+      </fieldset>
+      <div class="bar row">
+        <div><strong id="estimate"></strong><p class="status">O aquecimento fica fora das métricas.</p></div>
+        <div class="actions">
+          <button class="primary" id="start" disabled>Iniciar teste</button>
+          <button class="danger" type="button" id="stop" disabled>Interromper</button>
+        </div>
+      </div>
+    </form>
+    <p role="alert" class="error" id="error"></p>
+  </section>
+  <section>
+    <div class="bar">
+      <h2>3. Execução e resultados</h2>
+      <div class="bar">
+        <span class="badge" id="phase" role="status">Aguardando</span>
+        <button type="button" id="exportCsv" disabled>Exportar CSV</button>
+      </div>
+    </div>
+    <div id="progress" hidden>
+      <div class="bar row"><span id="counts"></span><span id="elapsed"></span></div>
+      <progress id="meter" aria-label="Consultas validadas"></progress>
+      <p class="status" id="note"></p>
+    </div>
+    <p id="empty">Nenhum teste iniciado nesta sessão do servidor.</p>
+    <div id="report" hidden>
+      <div class="table-wrap"><table aria-label="Métricas de tempo por documento e grupo">
+        <thead><tr><th>Recorte</th><th>Tipo</th><th>Qtd.</th><th>TPS</th><th>Mín.</th><th>Média</th><th>P50</th><th>P95</th><th>P99</th><th>Máx.</th></tr></thead>
+        <tbody id="stats"></tbody>
+      </table></div>
+      <p class="status">Tempos em milissegundos. Documento e grupo são recortes do mesmo total.</p>
+    </div>
+  </section>
+</main>
+<script src="/carga-csv.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (n, digits=0) => n.toLocaleString('pt-BR', {maximumFractionDigits:digits});
+const form = $('plan');
+let state, timer, pending = false;
+function estimate() {
+  const {workers, iterations, warmup} = form.elements;
+  $('estimate').textContent = [...form.querySelectorAll('input')].every(x => x.validity.valid)
+    ? fmt(workers.value * iterations.value) + ' consultas + ' + fmt(workers.value * warmup.value) + ' de aquecimento'
+    : 'Confira os valores da configuração.';
+}
+function controls() {
+  $('start').disabled = pending || !state?.alias || !!state.warning || state.active;
+  $('stop').disabled = pending || !state?.active || state.phase === 'Interrompendo';
+  $('fields').disabled = pending || !state || state.active;
+  $('refresh').disabled = pending;
+  $('exportCsv').disabled = pending || !canExportLoad(state);
+}
+function render(data) {
+  const changed = data.id !== state?.id;
+  state = data;
+  $('alias').value = data.alias || 'Indisponível';
+  $('size').value = data.size ? fmt(data.size)+' entradas' : 'Indisponível';
+  $('warning').textContent = data.warning || '';
+  if (data.id && (changed || data.active)) {
+    for (const key of ['workers','iterations','warmup','timeout']) form.elements[key].value = data[key];
+  }
+  $('empty').hidden = !!data.id;
+  $('progress').hidden = !data.id;
+  $('phase').textContent = data.phase || 'Aguardando';
+  $('report').hidden = !data.stats || !data.done;
+  if (!data.id) return;
+  $('counts').textContent = fmt(data.done)+' / '+fmt(data.planned)+' validadas · '+fmt(data.warmed)+' / '+fmt(data.warmTotal)+' de aquecimento';
+  $('meter').max = data.planned;
+  $('meter').value = data.done;
+  $('elapsed').textContent = (data.active ? 'Tempo decorrido ' : 'Janela medida ') + fmt(data.seconds || 0,3)+' s';
+  $('note').className = data.error ? 'error' : 'status';
+  $('note').textContent = data.error || (data.active ? 'Sair da tela não interrompe o teste.' :
+    fmt(data.workers)+' conexões · '+fmt(data.iterations)+' consultas por conexão · Timeout de '+data.timeout+' s');
+  $('stats').replaceChildren();
+  for (const stat of data.stats || []) {
+    const tr = $('stats').insertRow();
+    for (const value of [stat.scope,stat.label,...stat.values.map((v,i)=>fmt(v,i===0?0:3))])
+      tr.insertCell().textContent = value;
+  }
+}
+async function request(action='', params) {
+  if (pending) return;
+  clearTimeout(timer);
+  pending = true;
+  controls();
+  let retry = false;
+  try {
+    const res = await fetch('/api/load'+action, {
+      method: params ? 'POST' : 'GET', body: params,
+      headers:{'X-Runner-Token':document.querySelector('meta[name="runner-token"]').content}
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Falha na solicitação.');
+    $('error').textContent = '';
+    render(data);
+  } catch (err) {
+    $('error').textContent = err.message + ' Atualize para conferir o estado do teste.';
+    retry = !!action || !!state?.active;
+    state = null;
+  } finally {
+    pending = false;
+    controls();
+    estimate();
+    if (retry || state?.active) timer = setTimeout(()=>request(),retry?3000:1000);
+  }
+}
+form.oninput = estimate;
+form.onsubmit = event => {
+  event.preventDefault();
+  if ($('start').disabled) return;
+  const body = new URLSearchParams(new FormData(form));
+  const total = Number(body.get('workers')) * (Number(body.get('iterations')) + Number(body.get('warmup')));
+  if (!confirm('Iniciar '+fmt(total)+' consultas reais em '+state.alias+' com '+body.get('workers')+' conexão(ões), incluindo o aquecimento?')) return;
+  body.set('id',state.id);
+  body.set('alias',state.alias);
+  body.set('confirm','true');
+  request('/start',body);
+};
+$('stop').onclick = () => request('/stop',new URLSearchParams({id:state.id}));
+$('refresh').onclick = () => request();
+$('exportCsv').onclick = () => downloadLoadCsv(state);
+request();
+</script>
+</body>
+</html>

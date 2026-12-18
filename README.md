@@ -72,3 +72,94 @@ Salve uma consulta em um arquivo `.sql` iniciando com `SELECT` e execute:
 ```
 
 O resultado sai em CSV no terminal. O limite padrão é 500 linhas; o máximo permitido é 100.000. O cliente aceita uma única instrução `SELECT`, rejeita `SELECT FOR UPDATE` e não substitui as permissões de leitura do banco.
+
+## Executor concorrente de reserva de mercado
+
+No menu principal, abra **Testes de carga** (`/carga`). A tela lê a configuração de homologação e
+valida a massa local sem abrir conexão com o Oracle. **Atualizar** recarrega essas informações.
+O teste só começa após clicar em **Iniciar teste** e confirmar o ambiente e a quantidade de consultas.
+
+O servidor aceita uma execução web por vez. Acompanhe os contadores de aquecimento e validação ou
+use **Interromper** para solicitar o cancelamento. Voltar ao menu não cancela a execução.
+O último resultado permanece na memória até o próximo teste ou o encerramento do servidor.
+O executor de terminal é independente. Evite iniciar outra bateria em paralelo.
+
+Para compilar e validar a massa local sem abrir conexão, execute na raiz do projeto
+
+```powershell
+.\run-load.ps1
+```
+
+O comando lê `private/carga/massa.jsonl` em UTF-8. Cada linha contém os campos do gerador local
+`grupo`, `cenario`, `codUnimed`, `cpfCnpj`, `idSistemaGestao` e `situacao`. O leitor aceita o subconjunto JSON
+produzido pelo gerador, com textos simples sem escapes, cenário inteiro ou nulo e nulos de documento ou contrato.
+Mantenha os dados fora do Git. Atualize a massa antes de uma bateria se os vínculos ou a vigência tiverem mudado.
+
+No terminal, somente a opção explícita `-Execute` inicia a carga real. O destino é definido no arquivo privado
+`private/carga/homologacao.properties`, com as propriedades `alias` e `service` da homologação, uma por linha.
+O alias deve existir no perfil ativo. O serviço é conferido na configuração e em cada sessão Oracle.
+Use exclusivamente homologação. O executor não aceita SQL arbitrário.
+
+| Opção | Padrão | Faixa | Significado |
+|---|---:|---:|---|
+| Workers | 1 | 1–50 | Conexões simultâneas |
+| Iterations | 1 | 1–100000 | Consultas por conexão após o aquecimento |
+| Warmup | 0 | 0–1000 | Consultas prévias por conexão |
+| TimeoutSeconds | 10 | 1–300 | Timeout JDBC por consulta, em segundos |
+
+As faixas são limites do programa. Dimensione cada bateria conforme a capacidade disponível.
+O total planejado é Workers × Iterations, mais Workers × Warmup de aquecimento.
+Cada trabalhador reutiliza uma conexão em transação somente leitura e um statement para
+`select * from autcom_reserva_mercado(?,?)`, com Unimed e documento nessa ordem.
+Todos aguardam a preparação das sessões e o fim do aquecimento. Cada fase percorre a massa
+desde o início, intercalando as linhas entre trabalhadores e repetindo a sequência ao fim do arquivo.
+
+O executor exige exatamente uma linha, com contrato e situação iguais à referência.
+Erro, timeout ou divergência interrompe a bateria. Ctrl+C solicita cancelamento das consultas ativas.
+O encerramento depende da resposta do driver. A saída informa totais sem imprimir documentos.
+A execução retorna código diferente de zero em caso de falha.
+
+### Métricas de desempenho
+
+O relatório final inclui quantidade de consultas validadas, TPS, mínimo, média, P50, P95, P99 e
+máximo. A abertura de conexões, o aquecimento e o fechamento das sessões ficam fora da medição.
+
+- A latência em milissegundos começa logo antes de `executeQuery()` e termina após a leitura,
+  validação e fechamento do resultado. O relógio monotônico `System.nanoTime()` mede a duração.
+- Cada percentil usa a posição `ceil(p × n / 100)` na amostra ordenada, contando a partir de 1.
+  Em amostras pequenas, o P99 pode coincidir com o máximo.
+- TPS é a quantidade de consultas validadas dividida pelo tempo em segundos entre o início
+  do primeiro trabalhador na fase medida e o término do último. Todos os recortes usam a mesma
+  janela, inclusive se a execução for interrompida. Uma falha pode consumir tempo nessa janela,
+  mas a consulta com falha não entra na amostra de latências.
+- O primeiro recorte separa CPF, CNPJ numérico, CNPJ alfanumérico, CAEPF e entradas inválidas.
+  Para os 14 dígitos numéricos, a coluna `tipo` distingue CAEPF (`F`) de CNPJ (`J`).
+  Entradas sem classificação suficiente aparecem em `INDEFINIDO`.
+- O segundo recorte usa os grupos da massa (`CPF`, `CNPJ`, `ALFA`, `CAEPF`, `MULTI`, `N` e `I`).
+  São duas leituras das mesmas consultas. Não some as duas tabelas.
+
+O relatório não imprime documentos. A validação local sem `-Execute` não gera métricas de desempenho.
+
+### Exportação CSV na tela de carga
+
+Após a conclusão ou interrupção, clique em **Exportar CSV** em **Execução e resultados**.
+O navegador gera o arquivo a partir do resultado exibido, sem consultar o banco.
+Exporte antes de iniciar outra bateria ou encerrar o servidor.
+
+O arquivo usa UTF-8 com BOM, ponto e vírgula como separador e vírgula decimal.
+Cada linha identifica a execução, o início com fuso horário, o ambiente, a configuração original,
+o estado e as métricas de um recorte. Use a linha **Geral / Total** para comparar baterias.
+Os dados da massa e os identificadores dos contratos não são exportados.
+Se houver interrupção antes da primeira amostra válida, os campos de desempenho ficam vazios.
+
+Para testar somente a exportação com dados fictícios, execute
+`node --test src/test/js/carga-csv.test.js` na raiz do projeto.
+
+### Testes locais com JDBC simulado
+
+Depois da compilação, rode os testes sem driver nem acesso ao Oracle.
+
+```powershell
+javac -encoding UTF-8 -cp build -d build src/test/java/ReservaLoadTest.java
+java -cp build ReservaLoadTest
+```

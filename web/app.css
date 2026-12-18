@@ -29,7 +29,7 @@ h2 { margin:0; font-size:18px; letter-spacing:-.015em }
 p { margin:6px 0 }
 p,.subtle,.status,.arg-type,#columns,#summary { color:var(--muted) }
 section,.card,.tools a { background:white; border:1px solid var(--line); border-radius:14px; padding:22px; margin:18px 0 }
-.tools { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:20px; margin-top:22px }
+.tools { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr)); gap:20px; margin-top:22px }
 .tools a { display:flex; flex-direction:column; padding:28px; color:inherit; margin:0 }
 .tools a:hover,.tools a:focus-visible { border-color:var(--accent); box-shadow:0 6px 24px #18374c12 }
 .tools svg { color:var(--accent); background:var(--tint); padding:11px; width:52px; height:52px; border-radius:14px }
@@ -107,3 +107,15 @@ pre { color:#d1f8ee; background:var(--navy); padding:18px; font:14px/1.6 var(--m
   color:var(--accent); background:var(--tint)
 }
 .catalog-hint:not(:empty) { color:var(--muted); font-size:13px; margin-top:8px }
+
+.load .badge { background:var(--tint); color:var(--accent); border-radius:20px; padding:4px 12px; font-size:13px; font-weight:600 }
+.load input[readonly] { background:var(--paper); color:var(--ink) }
+.load .row .macro { flex:2; min-width:min(100%,280px) }
+.load .actions { margin:0 }
+.load progress { width:100%; height:14px; accent-color:var(--accent) }
+.load .error:empty { display:none }
+.load td:nth-child(n+3),.load th:nth-child(n+3) { text-align:right }
+.load tbody tr:first-child { font-weight:600; background:var(--tint) }
+@media(max-width:640px) {
+  .load .row .macro,.load .actions { flex-basis:100% }
+}
